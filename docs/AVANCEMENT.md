@@ -69,6 +69,46 @@ présent ; aucune couverture nationale ne doit être revendiquée.
 7. Produire un README d’installation/arrêt et un scénario de démonstration
    reproductible avec résultats réels et contrôles non exécutés explicitement.
 
+## Jalon 1 — cycle de vie client et stock
+
+### Implémenté
+
+- Idempotence de création d’une commande conservée et isolée par identifiant
+  client : même demande → même commande, même identifiant réutilisé avec un
+  contenu différent → conflit `409`.
+- Annulation client autorisée seulement avant chargement. Une commande
+  réservée libère sa réservation dans la même transaction MongoDB que le
+  changement de statut `cancelled`.
+- Chargement responsable atomique : le stock physique et la réservation sont
+  décrémentés ensemble, une répétition ne déplace pas le stock une seconde
+  fois.
+- Départ puis livraison protégés par transitions serveur :
+  `stock_reserved → loaded → in_transit → delivered`. Les répétitions sont
+  idempotentes et les transitions hors séquence sont refusées.
+- Historique client conserve les commandes du seul utilisateur connecté et
+  l’interface expose l’annulation avant chargement.
+
+### Recette dédiée réellement exécutée
+
+Une base MongoDB séparée `routewise_test_jalon1` a été créée avec le même
+utilisateur applicatif, puis utilisée par une instance FastAPI temporaire sur
+le port `8001`. La base de démonstration n’a pas été utilisée pour les écritures
+de recette.
+
+- Client A : inscription, connexion, création d’une commande et répétition
+  exacte (`200`, sans doublon).
+- Même identifiant avec quantité différente : `409`.
+- Client B : historique vide (`0` commande) pour la commande de A.
+- Affectation de 2 unités : réservation `+2`; annulation : retour exact à la
+  valeur initiale et statut `cancelled`.
+- Deux chargements, deux départs et deux livraisons : statuts observés
+  `loaded, loaded, in_transit, in_transit, delivered, delivered`.
+- Après chargement, l’annulation n’est pas autorisée ; le stock physique n’a
+  été décrémenté qu’une fois et la réservation finale est `0`.
+
+Les valeurs et identifiants de test ne sont pas des données de démonstration
+et ne doivent pas être présentés au jury comme des résultats métier.
+
 ## Blocages et limites actuels
 
 - L’historique Git disponible est minimal (checkpoint baseline) ; un audit
@@ -83,3 +123,6 @@ présent ; aucune couverture nationale ne doit être revendiquée.
 - Les données MongoDB n’ont pas été supprimées ni réinitialisées. Toute recette
   destructive ou restauration doit rester explicitement séparée de la
   démonstration courante.
+- Le jalon 1 est validé sur la base dédiée ; une recette équivalente avec les
+  comptes réels de démonstration n’a volontairement pas été exécutée pour ne
+  pas modifier leurs commandes ou réservations.

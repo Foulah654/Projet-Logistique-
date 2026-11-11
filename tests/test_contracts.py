@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from starlette.requests import Request
 
 from backend.auth import check_write_request, token_digest
-from backend.orders import OrderInput
+from backend.orders import OrderInput, order_fingerprint, order_identifier
 from backend.security import hash_password, verify_password
 
 
@@ -74,3 +74,32 @@ def test_token_digest_is_one_way_length_and_deterministic() -> None:
     assert digest == token_digest(token)
     assert digest != token
     assert len(digest) == 64
+
+
+def test_order_idempotency_is_stable_and_scoped_to_client() -> None:
+    request_id = uuid4()
+
+    assert order_identifier("client-a", request_id) == order_identifier(
+        "client-a", request_id
+    )
+    assert order_identifier("client-a", request_id) != order_identifier(
+        "client-b", request_id
+    )
+
+
+def test_order_fingerprint_ignores_only_request_id() -> None:
+    start = datetime.now(timezone.utc).replace(microsecond=0)
+    first = OrderInput(
+        request_id=uuid4(),
+        product_code="PRD-001",
+        quantity=1,
+        address="10 rue de Casablanca",
+        city="Casablanca",
+        window_start=start,
+        window_end=start + timedelta(hours=1),
+    )
+    second = first.model_copy(update={"request_id": uuid4()})
+    changed = first.model_copy(update={"quantity": 2})
+
+    assert order_fingerprint(first) == order_fingerprint(second)
+    assert order_fingerprint(first) != order_fingerprint(changed)

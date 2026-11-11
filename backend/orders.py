@@ -20,6 +20,21 @@ from backend.auth import check_write_request, current_user
 
 router = APIRouter(prefix="/orders", tags=["Commandes"])
 
+RESERVATION_STATUSES = {"pending_assignment", "stock_reserved"}
+
+
+def order_identifier(client_id, request_id: UUID) -> str:
+    """Build the idempotency key without allowing clients to collide."""
+    return hashlib.sha256(
+        f"{client_id}:{request_id}".encode("utf-8")
+    ).hexdigest()
+
+
+def order_fingerprint(payload: "OrderInput") -> str:
+    return hashlib.sha256(
+        payload.model_dump_json(exclude={"request_id"}).encode("utf-8")
+    ).hexdigest()
+
 
 class OrderInput(BaseModel):
     model_config = ConfigDict(
@@ -65,17 +80,13 @@ def create_order(
     response.headers["Cache-Control"] = "no-store"
 
     # Une même demande du même client produit le même identifiant.
-    order_id = hashlib.sha256(
-        f"{user['_id']}:{payload.request_id}".encode("utf-8")
-    ).hexdigest()
+    order_id = order_identifier(user["_id"], payload.request_id)
 
     content = payload.model_dump(exclude={"request_id"})
     content["window_start"] = payload.window_start.astimezone(timezone.utc)
     content["window_end"] = payload.window_end.astimezone(timezone.utc)
 
-    fingerprint = hashlib.sha256(
-        payload.model_dump_json(exclude={"request_id"}).encode("utf-8")
-    ).hexdigest()
+    fingerprint = order_fingerprint(payload)
 
     existing = database.orders.find_one({"_id": order_id})
 
@@ -154,6 +165,10 @@ def list_my_orders(
                 "status": 1,
                 "depot_code": 1,
                 "created_at": 1,
+                "cancelled_at": 1,
+                "loaded_at": 1,
+                "departed_at": 1,
+                "delivered_at": 1,
             },
         )
         .sort([("created_at", -1), ("_id", -1)])
@@ -164,6 +179,241 @@ def list_my_orders(
         order["id"] = str(order.pop("_id"))
 
     return {"items": orders}
+
+
+@router.post(
+    "/{order_id}/cancel",
+    dependencies=[Depends(check_write_request)],
+)
+def cancel_order(
+    order_id: str,
+    request: Request,
+    response: Response,
+    user=Depends(require_client),
+):
+    """Cancel before loading and release a reservation atomically."""
+    database = request.app.state.database
+    response.headers["Cache-Control"] = "no-store"
+
+    def cancel_in_transaction(session):
+        order = database.orders.find_one(
+            {"_id": order_id, "client_id": user["_id"]},
+            session=session,
+        )
+        if order is None:
+            raise HTTPException(status_code=404, detail="Commande introuvable")
+
+        if order["status"] == "cancelled":
+            return {"id": order_id, "status": "cancelled"}
+
+        if order["status"] not in RESERVATION_STATUSES:
+            raise HTTPException(
+                status_code=409,
+                detail="La commande ne peut plus être annulée après chargement.",
+            )
+
+        if order["status"] == "stock_reserved":
+            released = database.stocks.update_one(
+                {
+                    "depot_code": order.get("depot_code"),
+                    "product_code": order["product_code"],
+                    "reserved_quantity": {"$gte": order["quantity"]},
+                },
+                {"$inc": {"reserved_quantity": -order["quantity"]}},
+                session=session,
+            )
+            if released.modified_count != 1:
+                raise HTTPException(
+                    status_code=409,
+                    detail="La réservation de stock est incohérente.",
+                )
+
+        updated = database.orders.update_one(
+            {
+                "_id": order_id,
+                "client_id": user["_id"],
+                "status": {"$in": list(RESERVATION_STATUSES)},
+            },
+            {
+                "$set": {
+                    "status": "cancelled",
+                    "cancelled_at": datetime.now(timezone.utc),
+                }
+            },
+            session=session,
+        )
+        if updated.modified_count != 1:
+            raise HTTPException(
+                status_code=409,
+                detail="La commande a changé. Actualise les données.",
+            )
+        return {"id": order_id, "status": "cancelled"}
+
+    with database.client.start_session() as session:
+        return session.with_transaction(
+            cancel_in_transaction,
+            read_concern=ReadConcern("snapshot"),
+            write_concern=WriteConcern("majority"),
+        )
+
+
+@router.post(
+    "/{order_id}/load",
+    dependencies=[Depends(check_write_request)],
+)
+def load_order(
+    order_id: str,
+    request: Request,
+    response: Response,
+    responsable=Depends(require_responsable),
+):
+    database = request.app.state.database
+    response.headers["Cache-Control"] = "no-store"
+
+    def load_in_transaction(session):
+        order = database.orders.find_one({"_id": order_id}, session=session)
+        if order is None:
+            raise HTTPException(status_code=404, detail="Commande introuvable")
+        if order["status"] in {"loaded", "in_transit", "delivered"}:
+            return {"id": order_id, "status": order["status"]}
+        if order["status"] != "stock_reserved":
+            raise HTTPException(
+                status_code=409,
+                detail="Seule une commande réservée peut être chargée.",
+            )
+
+        moved = database.stocks.update_one(
+            {
+                "depot_code": order.get("depot_code"),
+                "product_code": order["product_code"],
+                "physical_quantity": {"$gte": order["quantity"]},
+                "reserved_quantity": {"$gte": order["quantity"]},
+            },
+            {
+                "$inc": {
+                    "physical_quantity": -order["quantity"],
+                    "reserved_quantity": -order["quantity"],
+                }
+            },
+            session=session,
+        )
+        if moved.modified_count != 1:
+            raise HTTPException(
+                status_code=409,
+                detail="Stock insuffisant ou réservation incohérente.",
+            )
+
+        updated = database.orders.update_one(
+            {"_id": order_id, "status": "stock_reserved"},
+            {
+                "$set": {
+                    "status": "loaded",
+                    "loaded_at": datetime.now(timezone.utc),
+                    "updated_by": responsable["_id"],
+                }
+            },
+            session=session,
+        )
+        if updated.modified_count != 1:
+            raise HTTPException(status_code=409, detail="La commande a changé.")
+        return {"id": order_id, "status": "loaded"}
+
+    with database.client.start_session() as session:
+        return session.with_transaction(
+            load_in_transaction,
+            read_concern=ReadConcern("snapshot"),
+            write_concern=WriteConcern("majority"),
+        )
+
+
+@router.post(
+    "/{order_id}/depart",
+    dependencies=[Depends(check_write_request)],
+)
+def depart_order(
+    order_id: str,
+    request: Request,
+    response: Response,
+    responsable=Depends(require_responsable),
+):
+    return _transition_order(
+        request.app.state.database,
+        order_id,
+        "loaded",
+        "in_transit",
+        "departed_at",
+        response,
+        responsable,
+    )
+
+
+@router.post(
+    "/{order_id}/deliver",
+    dependencies=[Depends(check_write_request)],
+)
+def deliver_order(
+    order_id: str,
+    request: Request,
+    response: Response,
+    responsable=Depends(require_responsable),
+):
+    return _transition_order(
+        request.app.state.database,
+        order_id,
+        "in_transit",
+        "delivered",
+        "delivered_at",
+        response,
+        responsable,
+    )
+
+
+def _transition_order(
+    database,
+    order_id: str,
+    expected_status: str,
+    next_status: str,
+    timestamp_field: str,
+    response: Response,
+    responsable,
+):
+    response.headers["Cache-Control"] = "no-store"
+
+    def transition(session):
+        order = database.orders.find_one({"_id": order_id}, session=session)
+        if order is None:
+            raise HTTPException(status_code=404, detail="Commande introuvable")
+        if order["status"] == next_status:
+            return {"id": order_id, "status": next_status}
+        if order["status"] in {"in_transit", "delivered"} and next_status == "loaded":
+            return {"id": order_id, "status": order["status"]}
+        if order["status"] != expected_status:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Transition interdite depuis le statut {order['status']}.",
+            )
+
+        updated = database.orders.update_one(
+            {"_id": order_id, "status": expected_status},
+            {
+                "$set": {
+                    "status": next_status,
+                    timestamp_field: datetime.now(timezone.utc),
+                    "updated_by": responsable["_id"],
+                }
+            },
+            session=session,
+        )
+        if updated.modified_count != 1:
+            raise HTTPException(status_code=409, detail="La commande a changé.")
+        return {"id": order_id, "status": next_status}
+
+    with database.client.start_session() as session:
+        return session.with_transaction(
+            transition,
+            read_concern=ReadConcern("snapshot"),
+            write_concern=WriteConcern("majority"),
+        )
 
 @router.post(
     "/{order_id}/assign",

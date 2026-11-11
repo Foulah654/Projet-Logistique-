@@ -41,6 +41,7 @@ export default function ClientSpace({ user }) {
   });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [cancellingId, setCancellingId] = useState(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
@@ -154,6 +155,38 @@ export default function ClientSpace({ user }) {
     }
   }
 
+  async function cancelOrder(orderId) {
+    if (cancellingId) return;
+
+    setCancellingId(orderId);
+    setError("");
+    setMessage("");
+
+    try {
+      await clientApi(`/orders/${encodeURIComponent(orderId)}/cancel`, {
+        method: "POST",
+        headers: { "X-RouteWise-Request": "1" },
+      });
+      setMessage("Commande annulée et réservation libérée.");
+      await loadOrders();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setCancellingId(null);
+    }
+  }
+
+  function statusLabel(status) {
+    return {
+      pending_assignment: "En attente d’affectation",
+      stock_reserved: "Stock réservé",
+      loaded: "Chargée",
+      in_transit: "En livraison",
+      delivered: "Livrée",
+      cancelled: "Annulée",
+    }[status] ?? status;
+  }
+
   if (loading) {
     return <p>Chargement de l’espace client…</p>;
   }
@@ -261,11 +294,12 @@ export default function ClientSpace({ user }) {
               <th>Ville</th>
               <th>Créneau au Maroc</th>
               <th>Statut</th>
+              <th>Action</th>
             </tr>
           </thead>
           <tbody>
             {orders.map((order) => (
-              <tr key={order.id}>
+              <tr key={order.id} aria-label={statusLabel(order.status)}>
                 <td>{order.product_code}</td>
                 <td>{order.quantity}</td>
                 <td>{order.city}</td>
@@ -278,6 +312,19 @@ export default function ClientSpace({ user }) {
                   {order.status === "pending_assignment"
                     ? "En attente d’affectation"
                     : order.status}
+                </td>
+                <td>
+                  {(order.status === "pending_assignment" ||
+                    order.status === "stock_reserved") && (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => cancelOrder(order.id)}
+                      disabled={cancellingId !== null}
+                    >
+                      {cancellingId === order.id ? "Annulation…" : "Annuler"}
+                    </button>
+                  )}
                 </td>
               </tr>
             ))}
