@@ -1,138 +1,14 @@
 import { useEffect, useState } from "react";
 import AssignOrderButton from "./AssignOrderButton.jsx";
 
-function formatDate(value) {
-  return new Intl.DateTimeFormat("fr-MA", {
-    dateStyle: "short",
-    timeStyle: "short",
-    timeZone: "Africa/Casablanca",
-  }).format(new Date(value));
-}
+function formatDate(value) { return new Intl.DateTimeFormat("fr-MA", { dateStyle: "short", timeStyle: "short", timeZone: "Africa/Casablanca" }).format(new Date(value)); }
+const statusLabels = { pending_assignment: "En attente", stock_reserved: "Stock réservé", loaded: "Chargée", in_transit: "En livraison", delivered: "Livrée", cancelled: "Annulée" };
+const statusTone = { pending_assignment: "status-neutral", stock_reserved: "status-info", loaded: "status-info", in_transit: "status-warning", delivered: "status-success", cancelled: "status-neutral" };
 
 export default function OrdersPanel() {
-  const [orders, setOrders] = useState([]);
-  const [busy, setBusy] = useState(true);
-  const [error, setError] = useState("");
-
-  async function loadOrders(signal) {
-    setBusy(true);
-    setError("");
-
-    try {
-      const response = await fetch("/api/dashboard/orders", {
-        credentials: "same-origin",
-        signal,
-      });
-
-      if (!response.ok) {
-        throw new Error(
-          response.status === 401
-            ? "Session expirée. Reconnecte-toi."
-            : "Impossible de charger les commandes."
-        );
-      }
-
-      const data = await response.json();
-      setOrders(data.items);
-    } catch (err) {
-      if (err.name !== "AbortError") {
-        setError(err.message);
-      }
-    } finally {
-      if (!signal?.aborted) {
-        setBusy(false);
-      }
-    }
-  }
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const initialLoad = window.setTimeout(() => {
-      if (!controller.signal.aborted) {
-        void loadOrders(controller.signal);
-      }
-    }, 0);
-
-    return () => {
-      window.clearTimeout(initialLoad);
-      controller.abort();
-    };
-  }, []);
-
-  return (
-    <section className="panel stock-panel">
-      <div className="toolbar">
-        <h2>Dernières commandes</h2>
-
-        <button onClick={() => loadOrders()} disabled={busy}>
-          {busy ? "Chargement…" : "Actualiser les commandes"}
-        </button>
-      </div>
-
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-
-      <p>Les 50 commandes les plus récentes sont affichées.</p>
-
-      <div className="table-wrapper">
-        <table>
-          <thead>
-            <tr>
-              <th>Produit</th>
-              <th>Quantité</th>
-              <th>Destination</th>
-              <th>Créneau au Maroc</th>
-              <th>Statut</th>
-              <th>Affectation</th>
-            </tr>
-          </thead>
-
-          <tbody>
-            {orders.map((order) => (
-              <tr key={order.id}>
-                <td>{order.product_code}</td>
-                <td>{order.quantity}</td>
-
-                <td>
-                  {order.city}
-                  <br />
-                  <small>{order.address}</small>
-                </td>
-
-                <td>
-                  {formatDate(order.window_start)}
-                  {" → "}
-                  {formatDate(order.window_end)}
-                </td>
-
-                <td>
-                  {order.status === "pending_assignment"
-                    ? "En attente d’affectation"
-                    : order.status === "stock_reserved"
-                      ? "Stock réservé"
-                      : order.status}
-                </td>
-
-                <td>
-                  <AssignOrderButton
-                    order={order}
-                    onAssigned={() => loadOrders()}
-                  />
-                </td>
-              </tr>
-            ))}
-
-            {!busy && !error && orders.length === 0 && (
-              <tr>
-                <td colSpan={6}>Aucune commande enregistrée.</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  );
+  const [orders, setOrders] = useState([]); const [busy, setBusy] = useState(true); const [error, setError] = useState(""); const [query, setQuery] = useState("");
+  async function loadOrders(signal) { setBusy(true); setError(""); try { const response = await fetch("/api/dashboard/orders", { credentials: "same-origin", signal }); if (!response.ok) throw new Error(response.status === 401 ? "Session expirée. Reconnecte-toi." : "Impossible de charger les commandes."); const data = await response.json(); setOrders(data.items); } catch (err) { if (err.name !== "AbortError") setError(err.message); } finally { if (!signal?.aborted) setBusy(false); } }
+  useEffect(() => { const controller = new AbortController(); const initialLoad = window.setTimeout(() => { if (!controller.signal.aborted) void loadOrders(controller.signal); }, 0); return () => { window.clearTimeout(initialLoad); controller.abort(); }; }, []);
+  const filteredOrders = orders.filter((order) => `${order.product_code} ${order.city} ${order.address}`.toLowerCase().includes(query.toLowerCase()));
+  return <section className="panel stock-panel" id="orders"><div className="section-heading"><div><p className="eyebrow">FLUX DE COMMANDES</p><h2>Commandes à traiter</h2><p className="muted">Les 50 commandes les plus récentes sont affichées.</p></div><button onClick={() => loadOrders()} disabled={busy}>{busy ? "Chargement…" : "Actualiser"}</button></div>{error && <p className="error" role="alert">{error}</p>}<div className="table-tools"><label htmlFor="order-search">Rechercher</label><input id="order-search" type="search" placeholder="Produit, ville ou adresse" value={query} onChange={(event) => setQuery(event.target.value)} /></div><div className="table-wrapper"><table><thead><tr><th>Produit</th><th>Destination</th><th>Créneau au Maroc</th><th>Statut</th><th>Affectation</th></tr></thead><tbody>{filteredOrders.map((order) => <tr key={order.id}><td><strong>{order.product_code}</strong><small className="table-subtitle">Quantité : {order.quantity}</small></td><td>{order.city}<small className="table-subtitle">{order.address}</small></td><td>{formatDate(order.window_start)}<small className="table-subtitle">→ {formatDate(order.window_end)}</small></td><td><span className={`status-badge ${statusTone[order.status] || "status-neutral"}`}>{statusLabels[order.status] || order.status}</span></td><td><AssignOrderButton order={order} onAssigned={() => loadOrders()} /></td></tr>)}{!busy && !error && filteredOrders.length === 0 && <tr><td colSpan={5}>Aucune commande correspondante.</td></tr>}</tbody></table></div></section>;
 }

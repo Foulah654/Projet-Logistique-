@@ -5,24 +5,18 @@ import OrdersPanel from "./OrdersPanel.jsx";
 import DriverSpace from "./DriverSpace.jsx";
 
 async function api(path, options = {}) {
-  const response = await fetch(`/api${path}`, {
-    credentials: "same-origin",
-    ...options,
-  });
-
+  const response = await fetch(`/api${path}`, { credentials: "same-origin", ...options });
   const data = await response.json().catch(() => null);
-
   if (!response.ok) {
-    const message =
-      typeof data?.detail === "string"
-        ? data.detail
-        : `La requête a échoué (${response.status}).`;
-
+    const message = typeof data?.detail === "string" ? data.detail : `La requête a échoué (${response.status}).`;
     throw new Error(message);
   }
-
   return data;
 }
+
+function BrandMark() { return <span className="brand-mark" aria-hidden="true">RW</span>; }
+function UserAvatar({ user }) { return <span className="avatar" aria-hidden="true">{(user.name || user.email || "R").slice(0, 1).toUpperCase()}</span>; }
+function roleLabel(role) { return { responsable: "Responsable", client: "Client", chauffeur: "Chauffeur" }[role] || role; }
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -36,345 +30,88 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-
   const [initializing, setInitializing] = useState(true);
 
   async function loadDashboard() {
-  const [summaryData, depotsData, stocksData] = await Promise.all([
-    api("/dashboard/summary"),
-    api("/dashboard/depots"),
-    api("/dashboard/stocks"),
-  ]);
-
-  setSummary(summaryData);
-  setDepots(depotsData.items);
-  setStocks(stocksData.items);
-}
+    const [summaryData, depotsData, stocksData] = await Promise.all([api("/dashboard/summary"), api("/dashboard/depots"), api("/dashboard/stocks")]);
+    setSummary(summaryData); setDepots(depotsData.items); setStocks(stocksData.items);
+  }
 
   useEffect(() => {
     async function restoreSession() {
       try {
-        const response = await fetch("/api/auth/me", {
-          credentials: "same-origin",
-        });
-
-        if (response.status === 401) {
-          return;
-        }
-
-        if (!response.ok) {
-          throw new Error("Impossible de vérifier la session.");
-        }
-
-        const profile = await response.json();
-        setUser(profile);
-
-        if (profile.role === "responsable") {
-          await loadDashboard();
-        }
-      } catch (err) {
-        setError(err.message);
-      } finally {
-        setInitializing(false);
-      }
+        const response = await fetch("/api/auth/me", { credentials: "same-origin" });
+        if (response.status === 401) return;
+        if (!response.ok) throw new Error("Impossible de vérifier la session.");
+        const profile = await response.json(); setUser(profile);
+        if (profile.role === "responsable") await loadDashboard();
+      } catch (err) { setError(err.message); } finally { setInitializing(false); }
     }
-
     restoreSession();
   }, []);
 
   async function login(event) {
-    event.preventDefault();
-    setError("");
-    setNotice("");
-    setBusy(true);
-
+    event.preventDefault(); setError(""); setNotice(""); setBusy(true);
     try {
-      await api("/auth/login", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-RouteWise-Request": "1",
-        },
-        body: JSON.stringify({ email, password }),
-      });
-
-      const profile = await api("/auth/me");
-      setUser(profile);
-
-      if (profile.role === "responsable") {
-        await loadDashboard();
-      }
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setPassword("");
-      setBusy(false);
-    }
+      await api("/auth/login", { method: "POST", headers: { "Content-Type": "application/json", "X-RouteWise-Request": "1" }, body: JSON.stringify({ email, password }) });
+      const profile = await api("/auth/me"); setUser(profile);
+      if (profile.role === "responsable") await loadDashboard();
+    } catch (err) { setError(err.message); } finally { setPassword(""); setBusy(false); }
   }
 
   async function register(event) {
-    event.preventDefault();
-    setError("");
-    setNotice("");
-    setBusy(true);
-
+    event.preventDefault(); setError(""); setNotice(""); setBusy(true);
     try {
-      await api("/auth/register", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-RouteWise-Request": "1",
-        },
-        body: JSON.stringify({ name, email, password }),
-      });
-
-      setRegisterMode(false);
-      setName("");
-      setPassword("");
-      setNotice("Compte client créé. Tu peux maintenant te connecter.");
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
+      await api("/auth/register", { method: "POST", headers: { "Content-Type": "application/json", "X-RouteWise-Request": "1" }, body: JSON.stringify({ name, email, password }) });
+      setRegisterMode(false); setName(""); setPassword(""); setNotice("Compte client créé. Tu peux maintenant te connecter.");
+    } catch (err) { setError(err.message); } finally { setBusy(false); }
   }
 
   async function refreshDashboard() {
-    setError("");
-    setBusy(true);
-
-    try {
-      await loadDashboard();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
+    setError(""); setBusy(true);
+    try { await loadDashboard(); setNotice("Tableau de bord actualisé."); } catch (err) { setError(err.message); } finally { setBusy(false); }
   }
 
   async function logout() {
-    setError("");
-    setBusy(true);
-
+    setError(""); setBusy(true);
     try {
-      await api("/auth/logout", {
-        method: "POST",
-        headers: { "X-RouteWise-Request": "1" },
-      });
-
-      setUser(null);
-      setSummary(null);
-      setDepots([]);
-      setStocks([]);
-      setPassword("");
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
+      await api("/auth/logout", { method: "POST", headers: { "X-RouteWise-Request": "1" } });
+      setUser(null); setSummary(null); setDepots([]); setStocks([]); setPassword("");
+    } catch (err) { setError(err.message); } finally { setBusy(false); }
   }
 
-  if (initializing) {
-    return <main className="loading">Chargement de RouteWise…</main>;
-  }
+  if (initializing) return <main className="loading"><BrandMark /><span>Chargement de RouteWise…</span></main>;
 
-  return (
-    <main className="page">
-      <header className="header">
-        <div>
-          <p className="eyebrow">LOGISTIQUE AU MAROC</p>
-          <h1>RouteWise</h1>
-          <p>Allocation des stocks et suivi des livraisons</p>
-        </div>
-
-        {user && (
-          <button onClick={logout} disabled={busy}>
-            Se déconnecter
-          </button>
-        )}
-      </header>
-
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-
-      {notice && (
-        <p className="success" role="status">
-          {notice}
-        </p>
-      )}
-
-      {!user ? (
-        <section className="panel login">
-         <h2>{registerMode ? "Créer un compte client" : "Connexion RouteWise"}</h2>
-            <p>Connecte-toi avec ton compte.</p>
-
-          <form onSubmit={registerMode ? register : login}>
-            {registerMode && (
-              <>
-                <label htmlFor="name">Nom</label>
-                <input
-                  id="name"
-                  type="text"
-                  autoComplete="name"
-                  minLength={2}
-                  maxLength={100}
-                  required
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                />
-              </>
-            )}
-            <label htmlFor="email">Adresse email</label>
-            <input
-              id="email"
-              type="email"
-              autoComplete="username"
-              required
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-            />
-
-            <label htmlFor="password">Mot de passe</label>
-            <input
-              id="password"
-              type="password"
-              autoComplete={registerMode ? "new-password" : "current-password"}
-              minLength={registerMode ? 15 : undefined}
-              maxLength={128}
-              required
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-            />
-
-            <button type="submit" disabled={busy}>
-              {busy ? "Connexion…" : "Se connecter"}
-            </button>
-          </form>
-
-          <button
-            className="secondary-button"
-            type="button"
-            onClick={() => {
-              setRegisterMode((current) => !current);
-              setError("");
-              setNotice("");
-            }}
-            disabled={busy}
-          >
-            {registerMode ? "J’ai déjà un compte" : "Créer un compte client"}
-          </button>
-        </section>
-        ) : user.role === "client" ? (
-  <ClientSpace user={user} />
-        ) : user.role === "chauffeur" ? (
-          <DriverSpace user={user} />
-) : user.role !== "responsable" ? (
-          <section className="panel">
-         <h2>Accès responsable requis</h2>
-        <p>Ce compte possède le rôle {user.role}.</p>
-        </section>
-        ) : (
-        <>
-          <section className="toolbar">
-            <div>
-              <h2>Tableau de bord</h2>
-              <p>Connecté en tant que {user.email}</p>
-            </div>
-            <button onClick={refreshDashboard} disabled={busy}>
-              {busy ? "Actualisation…" : "Actualiser"}
-            </button>
-          </section>
-
-          {summary && (
-            <section className="cards" aria-label="Indicateurs">
-              <article className="card">
-                <span>Dépôts actifs</span>
-                <strong>{summary.depots}</strong>
-              </article>
-              <article className="card">
-                <span>Véhicules disponibles</span>
-                <strong>
-                  {summary.vehicles.available}
-                  <small> / {summary.vehicles.total}</small>
-                </strong>
-              </article>
-              <article className="card">
-                <span>Stock disponible</span>
-                <strong>{summary.stock.available}</strong>
-              </article>
-              <article className="card">
-                <span>Commandes</span>
-                <strong>{summary.orders}</strong>
-              </article>
-            </section>
-          )}
-
-          <section className="panel">
-            <h2>Réseau de dépôts</h2>
-            <div className="table-wrapper">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Code</th>
-                    <th>Nom</th>
-                    <th>Ville</th>
-                    <th>État</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {depots.map((depot) => (
-                    <tr key={depot.code}>
-                      <td>{depot.code}</td>
-                      <td>{depot.name}</td>
-                      <td>{depot.city}</td>
-                      <td>{depot.active ? "Actif" : "Inactif"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-          <section className="panel stock-panel">
-  <h2>Stocks par dépôt</h2>
-
-  <div className="table-wrapper">
-    <table>
-      <thead>
-        <tr>
-          <th>Dépôt</th>
-          <th>Produit</th>
-          <th>Physique</th>
-          <th>Réservé</th>
-          <th>Disponible</th>
-        </tr>
-      </thead>
-
-      <tbody>
-        {stocks.map((stock) => (
-          <tr key={`${stock.depot_code}-${stock.product_code}`}>
-            <td>{stock.depot_code}</td>
-            <td>{stock.product_code}</td>
-            <td>{stock.physical_quantity}</td>
-            <td>{stock.reserved_quantity}</td>
-            <td>{stock.available_quantity}</td>
-          </tr>
-        ))}
-
-        {stocks.length === 0 && (
-          <tr>
-            <td colSpan={5}>Aucun stock enregistré.</td>
-          </tr>
-        )}
-      </tbody>
-    </table>
-  </div>
-</section>
-<OrdersPanel />
-        </>
-      )}
+  if (!user) return (
+    <main className="auth-layout">
+      <section className="auth-intro"><BrandMark /><p className="eyebrow">PLATEFORME LOGISTIQUE</p><h1>Orchestrez chaque livraison avec clarté.</h1><p>Stocks, tournées et missions réunis dans un espace de pilotage conçu pour les équipes terrain.</p><div className="auth-highlights"><span>Stocks synchronisés</span><span>Tournées maîtrisées</span><span>Suivi sécurisé</span></div></section>
+      <section className="auth-card" aria-labelledby="auth-title"><p className="eyebrow">BIENVENUE SUR ROUTEWISE</p><h2 id="auth-title">{registerMode ? "Créer un compte client" : "Se connecter"}</h2><p className="muted">{registerMode ? "Commande et suivi depuis votre espace." : "Accédez à votre espace de travail."}</p>
+        {error && <p className="error" role="alert">{error}</p>}{notice && <p className="success" role="status">{notice}</p>}
+        <form onSubmit={registerMode ? register : login}>
+          {registerMode && <div className="field"><label htmlFor="name">Nom complet</label><input id="name" type="text" autoComplete="name" minLength={2} maxLength={100} required value={name} onChange={(event) => setName(event.target.value)} /></div>}
+          <div className="field"><label htmlFor="email">Adresse e-mail</label><input id="email" type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} /></div>
+          <div className="field"><label htmlFor="password">Mot de passe</label><input id="password" type="password" autoComplete={registerMode ? "new-password" : "current-password"} minLength={registerMode ? 15 : undefined} maxLength={128} required value={password} onChange={(event) => setPassword(event.target.value)} /></div>
+          <button type="submit" disabled={busy}>{busy ? "Traitement…" : registerMode ? "Créer mon compte" : "Ouvrir ma session"}</button>
+        </form>
+        <button className="link-button" type="button" onClick={() => { setRegisterMode((current) => !current); setError(""); setNotice(""); }} disabled={busy}>{registerMode ? "J’ai déjà un compte" : "Créer un compte client"}</button>
+      </section>
     </main>
   );
+
+  const isManager = user.role === "responsable";
+  return <div className="app-shell">
+    <aside className="sidebar"><a className="brand" href="#top"><BrandMark /><span>RouteWise</span></a><p className="sidebar-label">Espace {roleLabel(user.role)}</p><nav aria-label="Navigation principale">
+      {isManager ? <><a className="nav-item active" href="#overview"><span className="nav-icon">◈</span>Vue d’ensemble</a><a className="nav-item" href="#orders"><span className="nav-icon">▤</span>Commandes</a><a className="nav-item" href="#network"><span className="nav-icon">⌂</span>Stocks & dépôts</a><a className="nav-item" href="#analysis"><span className="nav-icon">◒</span>Analyse IA</a></> : <a className="nav-item active" href="#workspace"><span className="nav-icon">◈</span>Mon espace</a>}
+    </nav><div className="sidebar-footer"><span className="status-dot" /> Système opérationnel</div></aside>
+    <main className="workspace" id="top"><header className="topbar"><div><p className="eyebrow">ROUTEWISE / {roleLabel(user.role).toUpperCase()}</p><h1>{isManager ? "Vue d’ensemble" : `Espace ${roleLabel(user.role).toLowerCase()}`}</h1></div><div className="account"><UserAvatar user={user} /><div><strong>{user.name || user.email}</strong><span>{roleLabel(user.role)}</span></div><button className="icon-button" onClick={logout} disabled={busy} aria-label="Se déconnecter" title="Se déconnecter">↪</button></div></header>
+      {error && <p className="error" role="alert">{error}</p>}{notice && <p className="success" role="status">{notice}</p>}
+      {user.role === "client" && <div id="workspace"><ClientSpace user={user} /></div>}{user.role === "chauffeur" && <div id="workspace"><DriverSpace user={user} /></div>}
+      {user.role !== "responsable" && user.role !== "client" && user.role !== "chauffeur" && <section className="panel"><h2>Accès non disponible</h2><p>Ce compte ne possède pas un espace autorisé.</p></section>}
+      {isManager && <><section id="overview" className="hero-strip"><div><span className="pill pill-blue">Pilotage en temps réel</span><h2>Une vue claire de votre réseau logistique.</h2><p className="muted">Suivez les ressources disponibles et les commandes à traiter depuis un même espace.</p></div><button onClick={refreshDashboard} disabled={busy}>{busy ? "Actualisation…" : "Actualiser les données"}</button></section>
+        {summary && <section className="cards" aria-label="Indicateurs clés"><article className="card"><span className="kpi-label">Dépôts actifs</span><strong>{summary.depots}</strong><small>sites opérationnels</small></article><article className="card"><span className="kpi-label">Véhicules disponibles</span><strong>{summary.vehicles.available}<small> / {summary.vehicles.total}</small></strong><small>flotte totale</small></article><article className="card"><span className="kpi-label">Stock disponible</span><strong>{summary.stock.available}</strong><small>unités prêtes à réserver</small></article><article className="card"><span className="kpi-label">Commandes actives</span><strong>{summary.orders}</strong><small>dans le réseau</small></article></section>}
+        <section id="network" className="content-grid"><section className="panel"><div className="section-heading"><div><p className="eyebrow">RÉSEAU</p><h2>Dépôts opérationnels</h2></div><span className="count-badge">{depots.length} sites</span></div><div className="table-wrapper"><table><thead><tr><th>Site</th><th>Ville</th><th>État</th></tr></thead><tbody>{depots.map((depot) => <tr key={depot.code}><td><strong>{depot.name}</strong><small className="table-subtitle">{depot.code}</small></td><td>{depot.city}</td><td><span className={`status-badge ${depot.active ? "status-success" : "status-neutral"}`}>{depot.active ? "Actif" : "Inactif"}</span></td></tr>)}</tbody></table></div></section><section className="panel"><div className="section-heading"><div><p className="eyebrow">INVENTAIRE</p><h2>Stocks disponibles</h2></div></div><div className="table-wrapper"><table><thead><tr><th>Dépôt</th><th>Produit</th><th>Disponible</th></tr></thead><tbody>{stocks.map((stock) => <tr key={`${stock.depot_code}-${stock.product_code}`}><td>{stock.depot_code}</td><td>{stock.product_code}</td><td><strong>{stock.available_quantity}</strong><small className="table-subtitle">{stock.reserved_quantity} réservé(s)</small></td></tr>)}{stocks.length === 0 && <tr><td colSpan={3}>Aucun stock enregistré.</td></tr>}</tbody></table></div></section></section>
+        <OrdersPanel /><section id="analysis" className="panel info-panel"><div><p className="eyebrow">ANALYSE IA</p><h2>Des estimations pour mieux décider.</h2><p className="muted">Les durées de trajet et la matrice cartographique sont simulées pour la démonstration. Elles ne remplacent pas une mesure GPS ou une intégration OSRM.</p></div><span className="pill pill-amber">Données simulées</span></section>
+      </>}
+    </main>
+  </div>;
 }
