@@ -9,7 +9,7 @@ from backend.auth import check_write_request, token_digest
 from backend.orders import OrderInput, order_fingerprint, order_identifier
 from backend.fleet import DriverInput, VehicleInput
 from backend.routing import RoutePlanInput, build_matrix, haversine_km, solve_order
-from backend.prediction import TravelInput, estimate_duration, evaluate_history
+from backend.prediction import TravelInput, estimate_duration, evaluate_history, evaluate_routing_strategies
 from backend.security import hash_password, verify_password
 
 
@@ -197,4 +197,18 @@ def test_simulated_prediction_has_fallback_and_evaluation_metrics() -> None:
     assert estimate["median_minutes"] > 0
     assert estimate["p90_minutes"] >= estimate["median_minutes"]
     assert evaluation["chronological_split"]["test"] > 0
-    assert 0 <= evaluation["metrics"]["p90_coverage"] <= 1
+    assert 0 <= evaluation["metrics"]["p90_empirical_coverage"] <= 1
+    assert evaluation["p90_calibration"]["test_not_used_for_calibration"] is True
+
+
+def test_routing_evaluation_uses_realized_durations_and_renamed_metrics() -> None:
+    evaluation = evaluate_routing_strategies()
+    baseline = evaluation["strategies"]["baseline_median"]
+    model = evaluation["strategies"]["trained_calibrated_gradient_boosting"]
+
+    assert evaluation["historical_distance_km_total"] == 1283.0
+    assert baseline["orders_unserved"] == 0
+    assert "true_delay_minutes_total" in baseline
+    assert "on_time_delivery_rate" in baseline
+    assert "p90_empirical_coverage" in model
+    assert all("realized_travel_minutes" in item for item in baseline["execution_sample"])

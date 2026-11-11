@@ -86,7 +86,10 @@ demonstration et les volumes Docker ont ete conserves.
   Casablanca, Rabat, Kenitra, El Jadida et Marrakech, avec heures de depart,
   distances et dates sur trois mois. La provenance et la limite de simulation
   sont documentees dans `data/README.md`.
-- Separation chronologique verifiee : train `36`, validation `12`, test `12`.
+- Separation chronologique verifiee : train `36`, calibration/validation `12`,
+  test `12`. Le modele de calibration est ajuste sur train, la correction P90
+  est calculee sur validation, puis le modele final est ajuste sur train +
+  validation ; le test n'intervient qu'une seule fois dans la mesure finale.
   Les variables utilisees avant prediction sont ville origine, ville
   destination, heure et distance.
 - Reference : mediane historique et P90 historique.
@@ -95,22 +98,38 @@ demonstration et les volumes Docker ont ete conserves.
   quantile puis corrige par le maximum des residus de validation entrainee sur
   train. Le test n'est pas utilise pour regler cette correction.
 - Evaluation locale actuelle sur ce jeu simule :
-  - reference : MAE `54.67` min, retard cumule `462.0` min, P90 coverage
-    `0.917`, distance `1283.0` km ;
-  - modele calibre : MAE `5.8` min, retard cumule `69.65` min, P90 coverage
-    `1.0`, perte pinball P90 `2.31`, distance `1283.0` km ;
-  - delta modele - reference : retard `-392.35` min, distance `0.0` km.
+  - reference : MAE `54.67` min, sous-estimation cumulee des durees
+    `462.0` min, couverture empirique du P90 `0.917`, distance historique
+    interurbaine `1283.0` km ;
+  - modele calibre : MAE `5.8` min, sous-estimation cumulee des durees
+    `69.65` min, couverture empirique du P90 `1.0`, perte pinball P90 `2.31`,
+    distance historique `1283.0` km ;
+  - delta modele - reference : sous-estimation `-392.35` min. La distance ne
+    depend pas du predicteur dans cette evaluation.
 - La couverture de validation apres correction est `1.0`, avec une correction
   de `10.93` minutes. Cette valeur prudente illustre la faiblesse de seulement
-  12 observations de validation sur 60. Le retard cumule signifie
-  `sum(max(duree_reelle - mediane_predite, 0))`; la ponctualite signifie
-  `duree_reelle <= P90 predit`.
+  12 observations de validation sur 60. La sous-estimation cumulee des durees
+  signifie `sum(max(duree_reelle - mediane_predite, 0))`. La couverture
+  empirique du P90 signifie `proportion(duree_reelle <= P90 predit)` ; ce n'est
+  pas une garantie statistique hors de cet echantillon.
 - L'evaluation de planification `/prediction/routing-evaluation` reutilise le
-  meme solveur, les memes 12 commandes de test, une capacite et une matrice
-  identiques. Baseline et modele calibre servent a construire les durees de
-  planification ; chacun sert 12 commandes, 0 commande non servie, 1 vehicule
-  et `5.18` km. Ponctualite : `0.917` baseline contre `1.0` modele ; retard
-  cumule : `462.0` contre `69.65` minutes.
+  meme solveur et les memes 12 trajets, avec les memes durees realisees pour
+  baseline et modele. Chaque trajet interurbain est un plan independant a un
+  arret : aucune duree interurbaine n'est appliquee a un deplacement local
+  entre arrets non observe. La fenetre simulee est `60..300` minutes, le
+  service dure 10 minutes et le vrai retard est
+  `max(fin_de_service - fin_de_creneau, 0)`.
+- Resultat de simulation de tournees : baseline, 12 servis, 0 non servi,
+  couverture P90 `0.917`, livraisons a l'heure `0.917`, vrai retard cumule
+  `45.0` minutes, attente `0`, distance geodesique aller-retour `2313.76` km
+  (`1156.88` km aller). Modele calibre, 11 servis, 1 non servi car la duree
+  predite depasse la fenetre, couverture P90 `1.0`, livraisons a l'heure parmi
+  les servis `1.0`, vrai retard `0`, attente `11` minutes, meme distance par
+  plan servi.
+- Les `1283.0` km sont la somme des distances synthetiques aller simple du
+  test historique. Les `5.18` km de l'ancien bilan etaient une petite
+  tournee locale de points Casablanca ; ils ne sont pas comparables aux
+  trajets interurbains et ne sont plus utilises dans cette evaluation.
 - Ces chiffres sont simules, locaux et non representatifs du Maroc. La
   distance ne change pas ici car l'evaluation compare la prediction sur les
   memes trajets, sans pretendre mesurer une optimisation de route.
@@ -124,7 +143,7 @@ Commandes executees dans `.venv` :
 | Controle | Resultat |
 |---|---|
 | `python -m compileall -q backend tests` | OK |
-| `python -m pytest -q` | `14 passed`, 3 avertissements OR-Tools Swig |
+| `python -m pytest -q` | `15 passed`, 3 avertissements OR-Tools Swig |
 | `npm run lint` | OK lors du dernier build verifie |
 | `npm run build` | OK lors du dernier build verifie |
 | `pip-audit` | 0 vulnerabilite connue |

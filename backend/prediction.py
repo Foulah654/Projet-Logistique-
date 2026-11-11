@@ -99,13 +99,12 @@ def _pinball(actual: list[float], predicted: list[float], quantile: float) -> fl
 
 
 def _strategy_metrics(actual, median_values, p90_values, distances) -> dict:
-    late = [max(value - estimate, 0) for value, estimate in zip(actual, median_values)]
+    underestimation = [max(value - estimate, 0) for value, estimate in zip(actual, median_values)]
     return {
         "mae_minutes": round(sum(abs(value - estimate) for value, estimate in zip(actual, median_values)) / len(actual), 2),
-        "late_minutes_total": round(sum(late), 2),
-        "on_time_rate": round(sum(value <= estimate for value, estimate in zip(actual, p90_values)) / len(actual), 3),
+        "underestimation_minutes_total": round(sum(underestimation), 2),
+        "p90_empirical_coverage": round(sum(value <= estimate for value, estimate in zip(actual, p90_values)) / len(actual), 3),
         "distance_km_total": round(sum(distances), 2),
-        "p90_coverage": round(sum(value <= estimate for value, estimate in zip(actual, p90_values)) / len(actual), 3),
     }
 
 
@@ -168,10 +167,10 @@ def evaluate_history() -> dict:
         "metrics": {
             "mae_minutes": trained["mae_minutes"],
             "p90_pinball_loss_minutes": trained["p90_pinball_loss_minutes"],
-            "p90_coverage": trained["p90_coverage"],
+            "p90_empirical_coverage": trained["p90_empirical_coverage"],
         },
         "comparison": {
-            "late_minutes_delta_trained_minus_baseline": round(trained["late_minutes_total"] - baseline["late_minutes_total"], 2),
+            "underestimation_minutes_delta_trained_minus_baseline": round(trained["underestimation_minutes_total"] - baseline["underestimation_minutes_total"], 2),
             "distance_km_delta_trained_minus_baseline": round(trained["distance_km_total"] - baseline["distance_km_total"], 2),
         },
         "p90_calibration": {
@@ -186,13 +185,8 @@ def evaluate_history() -> dict:
 
 
 def evaluate_routing_strategies() -> dict:
-    """Compare prediction policies inside the same OR-Tools route solver.
-
-    The orders, coordinates, vehicle capacity and time windows are identical
-    for both policies. Only the predicted travel durations differ. The data
-    and coordinates remain synthetic and are not a production benchmark.
-    """
-    from backend.routing import build_matrix, solve_order
+    """Execute identical synthetic plans with identical realized durations."""
+    from backend.routing import SERVICE_MINUTES, build_matrix, solve_order
 
     records = load_history()
     train, validation, test = _split(records)
@@ -203,38 +197,89 @@ def evaluate_routing_strategies() -> dict:
     model, p90_model, correction = _train_models(fit_records, validation, train)
     model_medians = model.predict(_features(test)).tolist()
     model_p90 = [value + correction for value in p90_model.predict(_features(test)).tolist()]
-    coordinates = [(-7.625, 33.580)] + [(-7.625 + index * 0.002, 33.580 + index * 0.001) for index in range(1, len(test) + 1)]
-    distances, base_durations = build_matrix(coordinates)
+    city_coordinates = {
+        "Casablanca": (-7.5898, 33.5731),
+        "Rabat": (-6.8498, 34.0209),
+        "Kenitra": (-6.5802, 34.261),
+        "El Jadida": (-8.501, 33.2316),
+        "Marrakech": (-8.008, 31.63),
+    }
+    window_start = 60
+    window_end = 300
 
     def run_policy(medians, p90_values):
-        durations = [row[:] for row in base_durations]
-        for index, predicted in enumerate(medians, start=1):
-            durations[0][index] = round(predicted)
-            durations[index][0] = round(predicted)
-        sequence, _ = solve_order([str(index) for index in range(len(test))], distances, durations, [(0, 10000)] * (len(test) + 1))
-        ordered_actual = [test[index]["duration_minutes"] for index in sequence]
-        ordered_medians = [medians[index] for index in sequence]
-        ordered_p90 = [p90_values[index] for index in sequence]
-        distance_meters = sum(distances[a][b] for a, b in zip([0] + [index + 1 for index in sequence], [index + 1 for index in sequence] + [0]))
+        executions = []
+        geometry_distance_km = 0.0
+        geometry_one_way_km = 0.0
+        unserved = []
+        for index, record in enumerate(test):
+            locations = [city_coordinates[record["origin_city"]], city_coordinates[record["destination_city"]]]
+            distances, matrix_durations = build_matrix(locations)
+            geometry_distance_km += 2 * distances[0][1] / 1000
+            geometry_one_way_km += distances[0][1] / 1000
+            matrix_durations[0][1] = round(medians[index])
+            matrix_durations[1][0] = round(medians[index])
+            try:
+                sequence, arrivals = solve_order(
+                    [str(index)],
+                    distances,
+                    matrix_durations,
+                    [(0, window_end + SERVICE_MINUTES), (window_start, window_end)],
+                )
+            except HTTPException:
+                unserved.append({"index": index, "reason": "predicted_duration_outside_window"})
+                continue
+            if not sequence:
+                continue
+            planned_arrival = arrivals[0]
+            actual_arrival = max(record["duration_minutes"], window_start)
+            service_completion = actual_arrival + SERVICE_MINUTES
+            executions.append({
+                "origin_city": record["origin_city"],
+                "destination_city": record["destination_city"],
+                "historical_distance_km": record["distance_km"],
+                "geometry_distance_km": round(2 * distances[0][1] / 1000, 2),
+                "planned_arrival_minutes": planned_arrival,
+                "departure_minutes": 0,
+                "waiting_minutes": max(window_start - round(medians[index]), 0),
+                "realized_travel_minutes": record["duration_minutes"],
+                "actual_arrival_minutes": round(actual_arrival, 2),
+                "service_minutes": SERVICE_MINUTES,
+                "service_completion_minutes": round(service_completion, 2),
+                "window_end_minutes": window_end,
+                "true_delay_minutes": round(max(service_completion - window_end, 0), 2),
+                "p90_minutes": round(p90_values[index], 2),
+            })
         return {
-            "on_time_rate": round(sum(actual <= high for actual, high in zip(ordered_actual, ordered_p90)) / len(test), 3),
-            "late_minutes_total": round(sum(max(actual - estimate, 0) for actual, estimate in zip(ordered_actual, ordered_medians)), 2),
-            "distance_km_total": round(distance_meters / 1000, 2),
-            "vehicles_used": 1,
-            "orders_served": len(sequence),
-            "orders_unserved": len(test) - len(sequence),
+            "p90_empirical_coverage": round(sum(actual <= high for actual, high in zip([row["duration_minutes"] for row in test], p90_values)) / len(test), 3),
+            "true_delay_minutes_total": round(sum(item["true_delay_minutes"] for item in executions), 2),
+            "on_time_delivery_rate": round(sum(item["true_delay_minutes"] == 0 for item in executions) / len(executions), 3),
+            "waiting_minutes_total": round(sum(item["waiting_minutes"] for item in executions), 2),
+            "distance_km_total": round(geometry_distance_km, 2),
+            "one_way_geometry_distance_km_total": round(geometry_one_way_km, 2),
+            "vehicles_used": len(executions),
+            "orders_served": len(executions),
+            "orders_unserved": len(unserved),
+            "unserved_reasons": unserved,
+            "execution_sample": executions[:3],
         }
 
     return {
         "simulated": True,
         "definition": {
-            "on_time_rate": "actual duration <= predicted P90",
-            "late_minutes_total": "sum(max(actual duration - predicted median, 0))",
-            "distance_km_total": "same geodesic matrix and returned depot route",
+            "p90_empirical_coverage": "proportion of realized travel durations <= predicted P90",
+            "true_delay_minutes_total": "sum(max(service completion - window end, 0))",
+            "on_time_delivery_rate": "proportion of deliveries with zero true delay",
+            "waiting_minutes_total": "sum(wait until the synthetic window opens)",
+            "distance_km_total": "origin-to-destination-and-return geodesic distance from city coordinates",
             "orders_unserved": "orders not included in a feasible route",
         },
+        "execution_assumption": "Each historical test trip is an independent one-stop plan; no unobserved inter-stop duration is invented.",
+        "historical_distance_km_total": round(sum(row["distance_km"] for row in test), 2),
+        "historical_distance_definition": "synthetic one-way road-like feature distance",
+        "route_distance_definition": "geodesic outbound plus return to the origin depot",
         "same_orders": len(test),
-        "same_resources": {"vehicles": 1, "capacity": len(test), "matrix": "demo-haversine-v1"},
+        "same_resources": {"vehicles": len(test), "capacity": 1, "matrix": "demo-haversine-v1"},
         "strategies": {
             "baseline_median": run_policy([baseline_median] * len(test), [baseline_p90] * len(test)),
             "trained_calibrated_gradient_boosting": run_policy(model_medians, model_p90),

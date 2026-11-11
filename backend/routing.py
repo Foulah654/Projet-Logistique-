@@ -80,10 +80,13 @@ def solve_order(order_ids: list[str], distances: list[list[int]], durations: lis
 
     time_index = routing.RegisterTransitCallback(time_callback)
     horizon = max(window[1] for window in time_windows) + max(max(row) for row in durations) + SERVICE_MINUTES
-    routing.AddDimension(time_index, horizon, horizon, False, "Time")
+    routing.AddDimension(time_index, horizon, horizon, True, "Time")
     time_dimension = routing.GetDimensionOrDie("Time")
     for node, (start, end) in enumerate(time_windows):
         time_dimension.CumulVar(manager.NodeToIndex(node)).SetRange(start, end)
+        routing.AddVariableMinimizedByFinalizer(time_dimension.CumulVar(manager.NodeToIndex(node)))
+    routing.AddVariableMinimizedByFinalizer(time_dimension.CumulVar(routing.Start(0)))
+    routing.AddVariableMinimizedByFinalizer(time_dimension.CumulVar(routing.End(0)))
     time_dimension.SetGlobalSpanCostCoefficient(1)
 
     parameters = pywrapcp.DefaultRoutingSearchParameters()

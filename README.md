@@ -74,7 +74,16 @@ commandes, ressources et matrice.
 
 Le P90 est corrige par le maximum du residu de validation ; avec seulement 12
 lignes de validation, cette calibration est volontairement prudente et peut
-etre instable. Le test ne sert jamais a regler le modele.
+etre instable. La couverture empirique du P90 est la proportion des durees
+realisees inferieures ou egales au P90 predit ; elle ne constitue pas une
+garantie statistique. Le test ne sert jamais a regler le modele.
+
+L'evaluation de tournees execute les memes plans baseline et modele avec les
+memes durees realisees, calcule attente, arrivee, service et fin de creneau.
+Les 1 283 km du test sont des distances interurbaines synthetiques aller
+simple ; ils ne doivent pas etre compares aux 5,18 km de l'ancien exemple
+local Casablanca. Les trajets interurbains et la demonstration locale sont
+des scenarios distincts.
 
 ## Verification livraison
 
