@@ -29,6 +29,7 @@ DUMMY_HASH = hash_password(secrets.token_urlsafe(32))
 
 # Limitation locale pour un seul processus.
 login_attempts = defaultdict(deque)
+write_attempts = defaultdict(deque)
 attempts_lock = Lock()
 
 
@@ -51,6 +52,16 @@ def token_digest(token: str) -> str:
 
 
 def check_write_request(request: Request):
+    client_ip = request.client.host if request.client else "unknown"
+    key = (client_ip, request.url.path)
+    now = monotonic()
+    with attempts_lock:
+        attempts = write_attempts[key]
+        while attempts and attempts[0] <= now - 60:
+            attempts.popleft()
+        if len(attempts) >= 60:
+            raise HTTPException(status_code=429, detail="Trop de requetes sur cette operation.", headers={"Retry-After": "60"})
+        attempts.append(now)
     if request.headers.get("X-RouteWise-Request") != "1":
         raise HTTPException(status_code=403, detail="Requête refusée")
 

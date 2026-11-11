@@ -1,3 +1,4 @@
+import math
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -270,13 +271,15 @@ class IncidentInput(BaseModel):
 
     kind: str = Field(min_length=2, max_length=50)
     description: str = Field(min_length=5, max_length=500)
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
 
 
 class RescueInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     incident_id: str = Field(min_length=3, max_length=100)
-    order_ids: list[str] = Field(min_length=1, max_length=100)
+    order_ids: list[str] | None = Field(default=None, max_length=100)
 
 
 @router.post(
@@ -314,6 +317,10 @@ def report_incident(
                     "driver_id": chauffeur["_id"],
                     "kind": payload.kind,
                     "description": payload.description,
+                    "breakdown_location": {
+                        "latitude": payload.latitude if payload.latitude is not None else order.get("latitude"),
+                        "longitude": payload.longitude if payload.longitude is not None else order.get("longitude"),
+                    },
                     "status": "open",
                     "created_at": datetime.now(timezone.utc),
                 }
@@ -351,10 +358,20 @@ def propose_rescue(
     responsable=Depends(require_responsable),
 ):
     database = request.app.state.database
+    incident = database.incidents.find_one({"_id": payload.incident_id})
+    if incident is None:
+        raise HTTPException(status_code=404, detail="Incident introuvable")
+    remaining = list(database.orders.find({
+        "vehicle_code": incident.get("vehicle_code"),
+        "status": {"$in": ["loaded", "in_transit", "incident"]},
+    }))
+    remaining_ids = {order["_id"] for order in remaining}
+    if payload.order_ids is None:
+        payload.order_ids = sorted(remaining_ids)
     orders = list(database.orders.find({"_id": {"$in": payload.order_ids}}))
     if len(orders) != len(set(payload.order_ids)):
         raise HTTPException(status_code=404, detail="Colis de secours introuvable")
-    if any(order["status"] != "incident" for order in orders):
+    if set(payload.order_ids) != remaining_ids:
         raise HTTPException(status_code=409, detail="Toutes les commandes ne sont pas bloquées")
 
     required_capacity = sum(order["quantity"] for order in orders)
@@ -371,7 +388,23 @@ def propose_rescue(
             "status": "blocked",
             "reason": "aucun_véhicule_et_chauffeur_compatible",
             "orders": payload.order_ids,
+            "excluded_delivered": True,
         }
+
+    breakdown = incident.get("breakdown_location") or {}
+    depot = database.depots.find_one({"code": vehicle.get("depot_code")})
+    origin = tuple((depot or {}).get("location", {}).get("coordinates", [0, 0]))
+    destination = (breakdown.get("longitude"), breakdown.get("latitude"))
+    recovery_distance = 0.0
+    if destination[0] is not None and destination[1] is not None:
+        lon1, lat1 = origin
+        lon2, lat2 = destination
+        delta_lat = math.radians(lat2 - lat1)
+        delta_lon = math.radians(lon2 - lon1)
+        haversine = math.sin(delta_lat / 2) ** 2 + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(delta_lon / 2) ** 2
+        recovery_distance = 6371 * 2 * math.asin(math.sqrt(haversine))
+    recovery_minutes = round(recovery_distance / 35 * 60)
+    transfer_minutes = 20 + recovery_minutes
 
     rescue_id = f"rescue-{uuid4()}"
     rescue = {
@@ -380,7 +413,10 @@ def propose_rescue(
         "order_ids": payload.order_ids,
         "vehicle_code": vehicle["code"],
         "driver_id": vehicle["driver_id"],
-        "transfer_minutes": 20,
+        "recovery_distance_km": round(recovery_distance, 2),
+        "recovery_minutes": recovery_minutes,
+        "transfer_minutes": transfer_minutes,
+        "excluded_delivered_order_ids": [],
         "status": "proposed",
         "created_at": datetime.now(timezone.utc),
         "created_by": responsable["_id"],
@@ -392,7 +428,10 @@ def propose_rescue(
         "status": "proposed",
         "vehicle_code": vehicle["code"],
         "driver_id": str(vehicle["driver_id"]),
-        "transfer_minutes": 20,
+        "recovery_distance_km": round(recovery_distance, 2),
+        "recovery_minutes": recovery_minutes,
+        "transfer_minutes": transfer_minutes,
+        "orders": payload.order_ids,
     }
 
 
@@ -468,7 +507,7 @@ def confirm_rescue_transfer(
             raise HTTPException(status_code=409, detail="Le secours doit être approuvé")
 
         updated = database.orders.update_many(
-            {"_id": {"$in": rescue["order_ids"]}, "status": "incident"},
+            {"_id": {"$in": rescue["order_ids"]}, "status": {"$in": ["loaded", "in_transit", "incident"]}},
             {
                 "$set": {
                     "status": "in_transit",

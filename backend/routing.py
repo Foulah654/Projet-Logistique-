@@ -54,7 +54,18 @@ def build_matrix(locations: list[tuple[float, float]]) -> tuple[list[list[int]],
     return distances, durations
 
 
-def solve_order(order_ids: list[str], distances: list[list[int]]) -> list[int]:
+def solve_order(
+    order_ids: list[str],
+    distances: list[list[int]],
+    durations: list[list[int]],
+    time_windows: list[tuple[int, int]],
+) -> tuple[list[int], dict[int, int]]:
+    """Solve a depot tour with hard time windows and service time.
+
+    Node zero is the depot. Durations include travel only; the transit callback
+    adds service time at customer nodes. Waiting is represented by the Time
+    dimension slack, so an early vehicle can wait until a window opens.
+    """
     manager = pywrapcp.RoutingIndexManager(len(distances), 1, 0)
     routing = pywrapcp.RoutingModel(manager)
 
@@ -63,6 +74,31 @@ def solve_order(order_ids: list[str], distances: list[list[int]]) -> list[int]:
 
     callback_index = routing.RegisterTransitCallback(distance_callback)
     routing.SetArcCostEvaluatorOfAllVehicles(callback_index)
+
+    def time_callback(from_index, to_index):
+        from_node = manager.IndexToNode(from_index)
+        to_node = manager.IndexToNode(to_index)
+        service = SERVICE_MINUTES if from_node else 0
+        return durations[from_node][to_node] + service
+
+    time_callback_index = routing.RegisterTransitCallback(time_callback)
+    horizon = max(window[1] for window in time_windows) + max(
+        max(row) for row in durations
+    ) + SERVICE_MINUTES
+    routing.AddDimension(
+        time_callback_index,
+        horizon,
+        horizon,
+        False,
+        "Time",
+    )
+    time_dimension = routing.GetDimensionOrDie("Time")
+    for node, (start, end) in enumerate(time_windows):
+        index = manager.NodeToIndex(node)
+        time_dimension.CumulVar(index).SetRange(start, end)
+    time_dimension.CumulVar(routing.Start(0)).SetRange(0, horizon)
+    time_dimension.CumulVar(routing.End(0)).SetRange(0, horizon)
+    time_dimension.SetGlobalSpanCostCoefficient(1)
     parameters = pywrapcp.DefaultRoutingSearchParameters()
     parameters.first_solution_strategy = routing_enums_pb2.FirstSolutionStrategy.PATH_CHEAPEST_ARC
     parameters.time_limit.FromSeconds(2)
@@ -77,7 +113,16 @@ def solve_order(order_ids: list[str], distances: list[list[int]]) -> list[int]:
         if node:
             sequence.append(node - 1)
         index = solution.Value(routing.NextVar(index))
-    return sequence
+    arrival_minutes = {}
+    index = routing.Start(0)
+    while not routing.IsEnd(index):
+        node = manager.IndexToNode(index)
+        if node:
+            arrival_minutes[node - 1] = solution.Value(
+                time_dimension.CumulVar(index)
+            )
+        index = solution.Value(routing.NextVar(index))
+    return sequence, arrival_minutes
 
 
 @router.post(
@@ -135,14 +180,20 @@ def propose_route(
         (order["longitude"], order["latitude"]) for order in eligible
     ]
     distances, durations = build_matrix(locations)
-    sequence = solve_order([order["_id"] for order in eligible], distances)
+    planning_start = min(order["window_start"] for order in eligible)
+    time_windows = [(0, max(1, round((order["window_end"] - planning_start).total_seconds() / 60))) for order in eligible]
+    time_windows.insert(0, (0, max(window[1] for window in time_windows) + 240))
+    sequence, arrival_minutes = solve_order(
+        [order["_id"] for order in eligible],
+        distances,
+        durations,
+        time_windows,
+    )
     ordered = [eligible[index] for index in sequence]
     stops = []
-    elapsed_minutes = 0
     previous_index = 0
     for order in ordered:
         order_index = eligible.index(order) + 1
-        elapsed_minutes += durations[previous_index][order_index] + SERVICE_MINUTES
         prediction = estimate_duration(
             TravelInput(
                 origin_city=depot["city"],
@@ -155,7 +206,11 @@ def propose_route(
             {
                 "order_id": order["_id"],
                 "sequence": len(stops) + 1,
-                "eta_minutes_from_depot": elapsed_minutes,
+                "eta_minutes_from_plan_start": arrival_minutes[order_index - 1],
+                "planning_start": planning_start,
+                "window_start": order["window_start"],
+                "window_end": order["window_end"],
+                "time_window_enforced": True,
                 "latitude": order["latitude"],
                 "longitude": order["longitude"],
                 "service_minutes": SERVICE_MINUTES,

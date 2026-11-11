@@ -6,3 +6,4 @@ pydantic-settings==2.16.2
 pwdlib[argon2]==0.3.1
 ortools==9.15.6755
 pytest==9.0.2
+scikit-learn==1.8.0

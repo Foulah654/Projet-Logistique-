@@ -1,19 +1,20 @@
-# Données RouteWise
+# Donnees RouteWise
 
-Le fichier `simulated_travel_history.csv` est un jeu entièrement simulé pour
-la démonstration locale. Il ne provient ni d’OSRM ni de GPS réel, n’est pas
-destiné à une décision opérationnelle et ne permet pas d’extrapoler les
-résultats à toutes les villes du Maroc.
+`simulated_travel_history.csv` est un jeu entierement simule pour la
+demonstration locale. Il ne provient ni d'OSRM ni de GPS reel et ne doit pas
+etre presente comme une validation sur toutes les villes du Maroc.
+
+Le generateur local est deterministe et ne depend d'aucune source externe.
+Il n'y a donc pas de licence tierce a attribuer. L'historique d'entrainement
+est separe des commandes MongoDB de demonstration.
 
 Variables :
 
-- `observed_at` : date simulée de l’observation, utilisée uniquement pour la
-  séparation chronologique ;
-- `origin_city`, `destination_city` : villes de départ et d’arrivée ;
-- `departure_hour` : heure locale simulée connue avant le départ ;
-- `distance_km` : distance de référence simulée ;
-- `duration_minutes` : durée observée simulée servant de cible.
+- `observed_at` : date d'observation simulee, utilisee pour la separation temporelle ;
+- `origin_city`, `destination_city` : villes connues avant le depart ;
+- `departure_hour` : heure locale connue avant le depart ;
+- `distance_km` : distance de reference connue avant le depart ;
+- `duration_minutes` : cible simulee de duree observee.
 
-Provenance : génération locale déterministe pour RouteWise, sans source externe
-et sans licence tierce à attribuer. Les commandes MongoDB de démonstration sont
-séparées de cet historique d’entraînement.
+Les resultats de prediction doivent rester etiquetes `simulated` tant qu'un
+historique reel, documente et exploitable sous licence n'est pas fourni.

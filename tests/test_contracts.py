@@ -8,7 +8,7 @@ from starlette.requests import Request
 from backend.auth import check_write_request, token_digest
 from backend.orders import OrderInput, order_fingerprint, order_identifier
 from backend.fleet import DriverInput, VehicleInput
-from backend.routing import build_matrix, haversine_km
+from backend.routing import build_matrix, haversine_km, solve_order
 from backend.prediction import TravelInput, estimate_duration, evaluate_history
 from backend.security import hash_password, verify_password
 
@@ -156,6 +156,23 @@ def test_demo_matrix_is_symmetric_and_has_zero_diagonal() -> None:
     assert distances[0][1] == distances[1][0]
     assert durations[0][1] > 0
     assert haversine_km(locations[0], locations[1]) > 0
+
+
+def test_solver_uses_hard_time_windows_and_service_time() -> None:
+    distances = [[0, 10, 10], [10, 0, 10], [10, 10, 0]]
+    durations = distances
+    sequence, arrivals = solve_order(
+        ["order-a", "order-b"],
+        distances,
+        durations,
+        [(0, 100), (10, 20), (30, 50)],
+    )
+
+    assert sequence == [0, 1]
+    assert 10 <= arrivals[0] <= 20
+    assert 30 <= arrivals[1] <= 50
+    with pytest.raises(HTTPException):
+        solve_order(["order-a", "order-b"], distances, durations, [(0, 100), (0, 5), (0, 5)])
 
 
 def test_simulated_prediction_has_fallback_and_evaluation_metrics() -> None:
