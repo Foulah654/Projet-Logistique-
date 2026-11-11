@@ -1,0 +1,8 @@
+fastapi==0.162.2
+uvicorn[standard]==0.54.0
+pymongo==4.19.0
+pydantic[email]==2.14.3
+pydantic-settings==2.16.2
+pwdlib[argon2]==0.3.1
+ortools==9.15.6755
+pytest==9.0.2

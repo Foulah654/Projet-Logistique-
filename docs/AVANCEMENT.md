@@ -109,6 +109,22 @@ de recette.
 Les valeurs et identifiants de test ne sont pas des données de démonstration
 et ne doivent pas être présentés au jury comme des résultats métier.
 
+## Jalon 5 - secours apres panne
+
+### Implemente et verifie
+
+- Une proposition cherche un vehicule avec capacite et chauffeur disponibles,
+  en excluant les vehicules deja engages dans un secours ou une panne.
+- Le responsable doit approuver la proposition avant reservation du secours.
+- Le transfert confirme passe les commandes `incident` a `in_transit`, change
+  leur couple chauffeur/vehicule et ne modifie pas le stock.
+- Les operations proposition, approbation et transfert sont transactionnelles
+  et repetables; les commandes deja livrees ne sont pas incluses.
+
+Recette dediee executee : incident simule, proposition `proposed`, approbation
+`approved`, transfert `transferred`, avec `VEH-RESCUE-01`. Cette recette a
+utilise uniquement `routewise_test_jalon1`.
+
 ## Blocages et limites actuels
 
 - L’historique Git disponible est minimal (checkpoint baseline) ; un audit
@@ -154,3 +170,56 @@ et ne doivent pas être présentés au jury comme des résultats métier.
 
 La proposition de véhicule de secours, le transfert physique des colis et la
 replanification après incident ne sont pas encore implémentés.
+
+## Jalon 3 — coordonnées, carte et tournée de démonstration
+
+### Implémenté
+
+- Coordonnées et zone de livraison validées par Pydantic, avec obligation de
+  fournir latitude et longitude ensemble.
+- Carte Leaflet ajoutée à l’espace client pour les commandes géolocalisées ;
+  les popups affichent du texte React, sans insertion HTML utilisateur.
+- Matrice locale versionnée `demo-haversine-v1`, provenance et unités
+  enregistrées dans la proposition de tournée.
+- Planificateur OR-Tools `PATH_CHEAPEST_ARC` borné à 2 secondes, capacité du
+  véhicule vérifiée, dépôt de départ/retour inclus, service de 10 minutes.
+- Commandes sans coordonnées, d’un autre dépôt, déjà planifiées ou incompatibles
+  sont retournées comme non servies avec un motif.
+- Publication transactionnelle : les commandes doivent être encore
+  `stock_reserved` et sans `route_id`; une tournée publiée deux fois reste
+  idempotente et un état périmé est refusé.
+
+### Recette dédiée réellement exécutée
+
+- Deux commandes Casablanca coordonnées ont produit une proposition OR-Tools
+  avec 2 arrêts et 0 commande non servie.
+- Publication réussie puis répétition : `published`, `published`.
+- Les durées de trajet restent simulées par distance géodésique et vitesse
+  moyenne configurée ; aucune durée OSRM ou historique réel n’a été utilisé.
+- Les durÃ©es de trajet restent simulÃ©es par distance gÃ©odÃ©sique et vitesse
+  moyenne configurÃ©e ; aucune durÃ©e OSRM ou historique rÃ©el nâ€™a Ã©tÃ© utilisÃ©.
+
+## Jalon 4 â€” prÃ©diction de durÃ©e et provenance Data
+
+### ImplÃ©mentÃ©
+
+- Historique sÃ©parÃ© dans `data/simulated_travel_history.csv`, avec provenance
+  et licence documentÃ©es dans `data/README.md`.
+- RÃ©fÃ©rence mÃ©diane et estimation haute P90, calculÃ©es uniquement Ã  partir de
+  variables disponibles avant le dÃ©part : villes, heure et distance.
+- SÃ©paration chronologique `train=12`, `validation=4`, `test=4`.
+- Endpoint dâ€™Ã©valuation et endpoint dâ€™estimation avec repli explicite si le
+  fichier est absent.
+- Les arrÃªts proposÃ©s par le planificateur exposent leur durÃ©e P90 et la
+  source de prÃ©diction ; les durÃ©es restent identifiÃ©es comme simulÃ©es.
+
+### RÃ©sultats rÃ©ellement calculÃ©s sur le jeu simulÃ©
+
+- MAE mÃ©diane : `13.0` minutes.
+- Perte pinball P90 : `4.94` minutes.
+- Couverture P90 : `0.75` sur les 4 lignes de test.
+- Une estimation Casablanca â†’ Rabat renvoie une source
+  `simulated_history_route` et un P90 de `138.8` minutes.
+
+Ces mÃ©triques sont uniquement celles de cette simulation locale et ne sont pas
+une validation de modÃ¨le sur les villes du Maroc.

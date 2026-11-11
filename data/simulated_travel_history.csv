@@ -1,0 +1,21 @@
+observed_at,origin_city,destination_city,departure_hour,distance_km,duration_minutes
+2026-01-03,Casablanca,Rabat,7,92,112
+2026-01-10,Casablanca,Rabat,9,92,99
+2026-01-17,Casablanca,Rabat,17,92,137
+2026-01-24,Casablanca,Rabat,20,92,105
+2026-02-01,Casablanca,Rabat,7,92,116
+2026-02-08,Casablanca,Rabat,9,92,101
+2026-02-15,Casablanca,Rabat,17,92,143
+2026-02-22,Casablanca,Rabat,20,92,108
+2026-03-01,Rabat,Casablanca,7,92,119
+2026-03-08,Rabat,Casablanca,9,92,104
+2026-03-15,Rabat,Casablanca,17,92,148
+2026-03-22,Rabat,Casablanca,20,92,111
+2026-01-05,Casablanca,El Jadida,8,102,121
+2026-01-12,Casablanca,El Jadida,11,102,113
+2026-01-19,Casablanca,El Jadida,16,102,134
+2026-01-26,Casablanca,El Jadida,19,102,128
+2026-02-05,Casablanca,El Jadida,8,102,124
+2026-02-12,Casablanca,El Jadida,11,102,115
+2026-02-19,Casablanca,El Jadida,16,102,139
+2026-02-26,Casablanca,El Jadida,19,102,131

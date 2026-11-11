@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import MapPanel from "./MapPanel.jsx";
 
 async function clientApi(path, options = {}) {
   const response = await fetch(`/api${path}`, {
@@ -337,6 +338,7 @@ export default function ClientSpace({ user }) {
       </form>
 
       <h3>Mes dernières commandes</h3>
+      <MapPanel orders={orders} />
       <div className="table-wrapper">
         <table>
           <thead>

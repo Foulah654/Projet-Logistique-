@@ -8,6 +8,8 @@ from starlette.requests import Request
 from backend.auth import check_write_request, token_digest
 from backend.orders import OrderInput, order_fingerprint, order_identifier
 from backend.fleet import DriverInput, VehicleInput
+from backend.routing import build_matrix, haversine_km
+from backend.prediction import TravelInput, estimate_duration, evaluate_history
 from backend.security import hash_password, verify_password
 
 
@@ -144,3 +146,31 @@ def test_vehicle_capacity_and_zone_contract() -> None:
 
     assert vehicle.capacity == 50
     assert vehicle.zones == ["CASA-CENTRE"]
+
+
+def test_demo_matrix_is_symmetric_and_has_zero_diagonal() -> None:
+    locations = [(-7.625, 33.580), (-7.61, 33.59)]
+    distances, durations = build_matrix(locations)
+
+    assert distances[0][0] == 0
+    assert distances[0][1] == distances[1][0]
+    assert durations[0][1] > 0
+    assert haversine_km(locations[0], locations[1]) > 0
+
+
+def test_simulated_prediction_has_fallback_and_evaluation_metrics() -> None:
+    estimate = estimate_duration(
+        TravelInput(
+            origin_city="Casablanca",
+            destination_city="Rabat",
+            departure_hour=8,
+            distance_km=92,
+        )
+    )
+    evaluation = evaluate_history()
+
+    assert estimate["simulated"] is True
+    assert estimate["median_minutes"] > 0
+    assert estimate["p90_minutes"] >= estimate["median_minutes"]
+    assert evaluation["chronological_split"]["test"] > 0
+    assert 0 <= evaluation["metrics"]["p90_coverage"] <= 1

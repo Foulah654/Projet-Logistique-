@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from uuid import uuid4
 
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -271,6 +272,13 @@ class IncidentInput(BaseModel):
     description: str = Field(min_length=5, max_length=500)
 
 
+class RescueInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    incident_id: str = Field(min_length=3, max_length=100)
+    order_ids: list[str] = Field(min_length=1, max_length=100)
+
+
 @router.post(
     "/driver/missions/{order_id}/incident",
     dependencies=[Depends(check_write_request)],
@@ -328,5 +336,165 @@ def report_incident(
 
     with database.client.start_session() as session:
         result = session.with_transaction(incident_in_transaction)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.post(
+    "/rescue/proposals",
+    dependencies=[Depends(check_write_request)],
+)
+def propose_rescue(
+    payload: RescueInput,
+    request: Request,
+    response: Response,
+    responsable=Depends(require_responsable),
+):
+    database = request.app.state.database
+    orders = list(database.orders.find({"_id": {"$in": payload.order_ids}}))
+    if len(orders) != len(set(payload.order_ids)):
+        raise HTTPException(status_code=404, detail="Colis de secours introuvable")
+    if any(order["status"] != "incident" for order in orders):
+        raise HTTPException(status_code=409, detail="Toutes les commandes ne sont pas bloquées")
+
+    required_capacity = sum(order["quantity"] for order in orders)
+    vehicle = database.vehicles.find_one(
+        {
+            "status": {"$in": ["available", "assigned"]},
+            "capacity": {"$gte": required_capacity},
+            "driver_id": {"$exists": True},
+            "rescue_id": {"$exists": False},
+        }
+    )
+    if vehicle is None:
+        return {
+            "status": "blocked",
+            "reason": "aucun_véhicule_et_chauffeur_compatible",
+            "orders": payload.order_ids,
+        }
+
+    rescue_id = f"rescue-{uuid4()}"
+    rescue = {
+        "_id": rescue_id,
+        "incident_id": payload.incident_id,
+        "order_ids": payload.order_ids,
+        "vehicle_code": vehicle["code"],
+        "driver_id": vehicle["driver_id"],
+        "transfer_minutes": 20,
+        "status": "proposed",
+        "created_at": datetime.now(timezone.utc),
+        "created_by": responsable["_id"],
+    }
+    database.rescue_missions.insert_one(rescue)
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "rescue_id": rescue_id,
+        "status": "proposed",
+        "vehicle_code": vehicle["code"],
+        "driver_id": str(vehicle["driver_id"]),
+        "transfer_minutes": 20,
+    }
+
+
+@router.post(
+    "/rescue/{rescue_id}/approve",
+    dependencies=[Depends(check_write_request)],
+)
+def approve_rescue(
+    rescue_id: str,
+    request: Request,
+    response: Response,
+    responsable=Depends(require_responsable),
+):
+    database = request.app.state.database
+
+    def approve_in_transaction(session):
+        rescue = database.rescue_missions.find_one({"_id": rescue_id}, session=session)
+        if rescue is None:
+            raise HTTPException(status_code=404, detail="Secours introuvable")
+        if rescue["status"] in {"approved", "transferred"}:
+            return {"rescue_id": rescue_id, "status": rescue["status"]}
+        if rescue["status"] != "proposed":
+            raise HTTPException(status_code=409, detail="Secours non validable")
+        vehicle = database.vehicles.update_one(
+            {
+                "code": rescue["vehicle_code"],
+                "status": {"$in": ["available", "assigned"]},
+                "rescue_id": {"$exists": False},
+            },
+            {
+                "$set": {
+                    "status": "assigned",
+                    "rescue_id": rescue_id,
+                    "updated_by": responsable["_id"],
+                }
+            },
+            session=session,
+        )
+        if vehicle.modified_count != 1:
+            raise HTTPException(status_code=409, detail="Véhicule de secours déjà pris")
+        database.rescue_missions.update_one(
+            {"_id": rescue_id, "status": "proposed"},
+            {"$set": {"status": "approved", "approved_at": datetime.now(timezone.utc)}},
+            session=session,
+        )
+        return {"rescue_id": rescue_id, "status": "approved"}
+
+    with database.client.start_session() as session:
+        result = session.with_transaction(approve_in_transaction)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.post(
+    "/rescue/{rescue_id}/transfer",
+    dependencies=[Depends(check_write_request)],
+)
+def confirm_rescue_transfer(
+    rescue_id: str,
+    request: Request,
+    response: Response,
+    responsable=Depends(require_responsable),
+):
+    database = request.app.state.database
+
+    def transfer_in_transaction(session):
+        rescue = database.rescue_missions.find_one({"_id": rescue_id}, session=session)
+        if rescue is None:
+            raise HTTPException(status_code=404, detail="Secours introuvable")
+        if rescue["status"] == "transferred":
+            return {"rescue_id": rescue_id, "status": "transferred"}
+        if rescue["status"] != "approved":
+            raise HTTPException(status_code=409, detail="Le secours doit être approuvé")
+
+        updated = database.orders.update_many(
+            {"_id": {"$in": rescue["order_ids"]}, "status": "incident"},
+            {
+                "$set": {
+                    "status": "in_transit",
+                    "driver_id": rescue["driver_id"],
+                    "vehicle_code": rescue["vehicle_code"],
+                    "transferred_at": datetime.now(timezone.utc),
+                    "route_status": "rescue",
+                }
+            },
+            session=session,
+        )
+        if updated.modified_count != len(rescue["order_ids"]):
+            raise HTTPException(status_code=409, detail="Le contenu du secours a changé")
+        database.rescue_missions.update_one(
+            {"_id": rescue_id, "status": "approved"},
+            {"$set": {"status": "transferred", "transferred_at": datetime.now(timezone.utc)}},
+            session=session,
+        )
+        database.incidents.update_one(
+            {"_id": rescue["incident_id"]},
+            {"$set": {"status": "recovered", "recovered_at": datetime.now(timezone.utc)}},
+            session=session,
+        )
+        return {"rescue_id": rescue_id, "status": "transferred"}
+
+    with database.client.start_session() as session:
+        result = session.with_transaction(transfer_in_transaction)
     response.headers["Cache-Control"] = "no-store"
     return result

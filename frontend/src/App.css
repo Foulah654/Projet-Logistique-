@@ -194,6 +194,16 @@ td {
 .stock-panel {
   margin-top: 24px;
 }
+
+.map-panel {
+  margin: 24px 0;
+}
+
+.map-panel .leaflet-container {
+  height: 320px;
+  margin-top: 16px;
+  border-radius: 8px;
+}
 .order-fields {
   display: grid;
   gap: 12px;
