@@ -72,7 +72,9 @@ mediane de reference et Gradient Boosting. `/api/prediction/routing-evaluation`
 compare ensuite les deux politiques dans le meme solveur sur les memes
 commandes, ressources et matrice.
 
-Le P90 est corrige par le maximum du residu de validation ; avec seulement 12
+Le modele est entraine uniquement sur les 36 lignes train. Le P90 est corrige
+par le maximum du residu sur les 12 lignes de validation, puis le meme modele
+et la meme correction sont evalues sur les 12 lignes test. Avec seulement 12
 lignes de validation, cette calibration est volontairement prudente et peut
 etre instable. La couverture empirique du P90 est la proportion des durees
 realisees inferieures ou egales au P90 predit ; elle ne constitue pas une
@@ -80,6 +82,10 @@ garantie statistique. Le test ne sert jamais a regler le modele.
 
 L'evaluation de tournees execute les memes plans baseline et modele avec les
 memes durees realisees, calcule attente, arrivee, service et fin de creneau.
+Le creneau est defini sur la fin de service (arrivee + 10 minutes), et cette
+definition est appliquee par OR-Tools et par l'evaluation. Les 12 plans a un
+arret mesurent la faisabilite temporelle ; l'endpoint retourne aussi un
+scenario local multi-arrets reproductible de 4 commandes avec retour au depot.
 Les 1 283 km du test sont des distances interurbaines synthetiques aller
 simple ; ils ne doivent pas etre compares aux 5,18 km de l'ancien exemple
 local Casablanca. Les trajets interurbains et la demonstration locale sont

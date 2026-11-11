@@ -169,8 +169,8 @@ def test_solver_uses_hard_time_windows_and_service_time() -> None:
     )
 
     assert sequence == [0, 1]
-    assert 10 <= arrivals[0] <= 20
-    assert 30 <= arrivals[1] <= 50
+    assert 20 <= arrivals[0] <= 30
+    assert 40 <= arrivals[1] <= 50
     with pytest.raises(HTTPException):
         solve_order(["order-a", "order-b"], distances, durations, [(0, 100), (0, 5), (0, 5)])
 
@@ -209,6 +209,15 @@ def test_routing_evaluation_uses_realized_durations_and_renamed_metrics() -> Non
     assert evaluation["historical_distance_km_total"] == 1283.0
     assert baseline["orders_unserved"] == 0
     assert "true_delay_minutes_total" in baseline
-    assert "on_time_delivery_rate" in baseline
+    assert baseline["orders_on_time"] == 11
+    assert baseline["orders_served"] == 12
+    assert baseline["on_time_served_rate"] == round(11 / 12, 3)
+    assert baseline["on_time_global_rate"] == round(11 / 12, 3)
+    assert model["orders_on_time"] == 11
+    assert model["orders_served"] == 11
+    assert model["on_time_served_rate"] == 1.0
+    assert model["on_time_global_rate"] == round(11 / 12, 3)
     assert "p90_empirical_coverage" in model
     assert all("realized_travel_minutes" in item for item in baseline["execution_sample"])
+    assert model["distance_km_total"] < baseline["distance_km_total"]
+    assert evaluation["multi_stop_demo"]["orders"] == 4

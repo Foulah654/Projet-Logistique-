@@ -62,7 +62,7 @@ def build_matrix(locations: list[tuple[float, float]]) -> tuple[list[list[int]],
 
 
 def solve_order(order_ids: list[str], distances: list[list[int]], durations: list[list[int]], time_windows: list[tuple[int, int]]) -> tuple[list[int], dict[int, int]]:
-    """Solve one depot tour with hard windows, waiting and service time."""
+    """Solve one depot tour; windows constrain service completion."""
     manager = pywrapcp.RoutingIndexManager(len(distances), 1, 0)
     routing = pywrapcp.RoutingModel(manager)
 
@@ -75,7 +75,7 @@ def solve_order(order_ids: list[str], distances: list[list[int]], durations: lis
     def time_callback(from_index, to_index):
         from_node = manager.IndexToNode(from_index)
         to_node = manager.IndexToNode(to_index)
-        service = SERVICE_MINUTES if from_node else 0
+        service = SERVICE_MINUTES if to_node else 0
         return durations[from_node][to_node] + service
 
     time_index = routing.RegisterTransitCallback(time_callback)
@@ -131,11 +131,12 @@ def _make_route(database, vehicle: dict, orders: list[dict], plan_id: str, respo
         stops.append({
             "order_id": order["_id"],
             "sequence": len(stops) + 1,
-            "eta_minutes_from_plan_start": arrivals[order_index - 1],
+            "service_completion_minutes_from_plan_start": arrivals[order_index - 1],
             "planning_start": planning_start,
             "window_start": order["window_start"],
             "window_end": order["window_end"],
             "time_window_enforced": True,
+            "time_window_reference": "service_completion",
             "latitude": order["latitude"],
             "longitude": order["longitude"],
             "service_minutes": SERVICE_MINUTES,

@@ -55,12 +55,13 @@ demonstration et les volumes Docker ont ete conserves.
 - Le solveur utilise maintenant une dimension `Time` avec :
   - bornes de fenetre pour chaque client ;
   - attente autorisee avant l'ouverture d'une fenetre ;
-  - dix minutes de service dans le transit apres chaque arret ;
+  - dix minutes de service ajoutees a l'arrivee de chaque client ;
   - borne de temps au depot et retour au depot ;
   - durees de matrice comme contraintes, pas seulement comme affichage.
-- Chaque arret expose `time_window_enforced`, la fenetre, le debut de plan et
-  l'arrivee calculee par la dimension OR-Tools. Une fenetre impossible produit
-  une erreur de planification.
+- La definition commune du creneau est la fin de service : le cumul OR-Tools
+  et le champ `service_completion_minutes_from_plan_start` doivent etre dans
+  `[window_start, window_end]`. L'arrivee precede le service de 10 minutes.
+  Une fenetre impossible produit une erreur de planification.
 - La publication est transactionnelle, idempotente et refuse un plan perime.
   Les commandes non servies repondent avec un motif.
 - `POST /routes/plan` accepte maintenant `vehicle_codes`. Les commandes sont
@@ -87,24 +88,25 @@ demonstration et les volumes Docker ont ete conserves.
   distances et dates sur trois mois. La provenance et la limite de simulation
   sont documentees dans `data/README.md`.
 - Separation chronologique verifiee : train `36`, calibration/validation `12`,
-  test `12`. Le modele de calibration est ajuste sur train, la correction P90
-  est calculee sur validation, puis le modele final est ajuste sur train +
-  validation ; le test n'intervient qu'une seule fois dans la mesure finale.
+  test `12`. Le modele est ajuste une seule fois sur train. Sa correction P90
+  est calculee sur validation, puis ce meme modele et cette correction sont
+  evalues sur test ; il n'y a pas de reutilisation train+validation avec une
+  ancienne correction.
   Les variables utilisees avant prediction sont ville origine, ville
   destination, heure et distance.
 - Reference : mediane historique et P90 historique.
-- Modele : `GradientBoostingRegressor`, entraine sur train + validation apres
-  separation temporelle, evalue sur test. Le P90 est estime par regression
-  quantile puis corrige par le maximum des residus de validation entrainee sur
-  train. Le test n'est pas utilise pour regler cette correction.
+- Modele : `GradientBoostingRegressor`, entraine sur train puis evalue sur
+  test. Le P90 est estime par regression quantile entrainee sur train puis
+  corrige par le maximum des residus de validation. Le test n'est pas utilise
+  pour regler cette correction.
 - Evaluation locale actuelle sur ce jeu simule :
-  - reference : MAE `54.67` min, sous-estimation cumulee des durees
-    `462.0` min, couverture empirique du P90 `0.917`, distance historique
+  - reference : MAE `55.0` min, sous-estimation cumulee des durees
+    `476.0` min, couverture empirique du P90 `0.917`, distance historique
     interurbaine `1283.0` km ;
-  - modele calibre : MAE `5.8` min, sous-estimation cumulee des durees
-    `69.65` min, couverture empirique du P90 `1.0`, perte pinball P90 `2.31`,
+  - modele calibre : MAE `6.56` min, sous-estimation cumulee des durees
+    `78.76` min, couverture empirique du P90 `0.917`, perte pinball P90 `2.61`,
     distance historique `1283.0` km ;
-  - delta modele - reference : sous-estimation `-392.35` min. La distance ne
+  - delta modele - reference : sous-estimation `-397.24` min. La distance ne
     depend pas du predicteur dans cette evaluation.
 - La couverture de validation apres correction est `1.0`, avec une correction
   de `10.93` minutes. Cette valeur prudente illustre la faiblesse de seulement
@@ -118,21 +120,26 @@ demonstration et les volumes Docker ont ete conserves.
   arret : aucune duree interurbaine n'est appliquee a un deplacement local
   entre arrets non observe. La fenetre simulee est `60..300` minutes, le
   service dure 10 minutes et le vrai retard est
-  `max(fin_de_service - fin_de_creneau, 0)`.
-- Resultat de simulation de tournees : baseline, 12 servis, 0 non servi,
-  couverture P90 `0.917`, livraisons a l'heure `0.917`, vrai retard cumule
-  `45.0` minutes, attente `0`, distance geodesique aller-retour `2313.76` km
-  (`1156.88` km aller). Modele calibre, 11 servis, 1 non servi car la duree
-  predite depasse la fenetre, couverture P90 `1.0`, livraisons a l'heure parmi
-  les servis `1.0`, vrai retard `0`, attente `11` minutes, meme distance par
-  plan servi.
+  `max(fin_de_service - fin_de_creneau, 0)`. Resultats sur les 12 commandes :
+  baseline, `12/12` servies, `11/12` livrees a l'heure, taux global `11/12`,
+  retard reel total `45.0` minutes, distance geodesique aller-retour
+  `2313.76` km (`1156.88` km aller). Modele calibre, `11/12` servies,
+  `11/11` des servies a l'heure, mais taux global `11/12` car l'ordre non
+  servi n'est pas ponctuel, distance aller-retour `1874.59` km (`937.29` km
+  aller), attente `11` minutes et retard reel total `0`.
 - Les `1283.0` km sont la somme des distances synthetiques aller simple du
   test historique. Les `5.18` km de l'ancien bilan etaient une petite
   tournee locale de points Casablanca ; ils ne sont pas comparables aux
   trajets interurbains et ne sont plus utilises dans cette evaluation.
-- Ces chiffres sont simules, locaux et non representatifs du Maroc. La
-  distance ne change pas ici car l'evaluation compare la prediction sur les
-  memes trajets, sans pretendre mesurer une optimisation de route.
+- Ces chiffres sont simules, locaux et non representatifs du Maroc. Les
+  distances de route sont recalculees uniquement pour les commandes servies ;
+  le trajet de l'ordre non servi est exclu. La comparaison utilise les memes
+  commandes, matrices et durees realisees, mais ne mesure pas une performance
+  GPS reelle.
+- Les 12 plans a un arret servent d'evaluation de faisabilite temporelle.
+  Un scenario multi-arrets reproductible est aussi retourne par le meme
+  endpoint : 4 commandes locales, 1 vehicule, retour depot, `5.531` km dans
+  la matrice geodesique simulee et fins de service `[40, 52, 63, 75]` minutes.
 - Repli explicite : mediane historique, puis distance / 35 km/h avec marge si
   le modele est indisponible.
 

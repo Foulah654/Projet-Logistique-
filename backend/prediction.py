@@ -111,16 +111,15 @@ def _strategy_metrics(actual, median_values, p90_values, distances) -> dict:
 def estimate_duration(payload: TravelInput, history: list[dict] | None = None) -> dict:
     records = history if history is not None else load_history()
     train, validation, _ = _split(records)
-    fit_records = train + validation
     source = "simulated_trained_gradient_boosting"
-    if len(fit_records) >= 4:
-        model, p90_model, correction = _train_models(fit_records, validation, train)
+    if len(train) >= 4:
+        model, p90_model, correction = _train_models(train, validation, train)
         features = [[payload.distance_km, payload.departure_hour, int(7 <= payload.departure_hour <= 9 or 16 <= payload.departure_hour <= 19), _route_code(payload.origin_city, payload.destination_city)]]
         median_minutes = float(model.predict(features)[0])
         high_minutes = float(p90_model.predict(features)[0]) + correction
         model_name = "GradientBoostingRegressor"
     else:
-        values = [row["duration_minutes"] for row in fit_records]
+        values = [row["duration_minutes"] for row in train]
         median_minutes = float(median(values)) if values else max(5.0, payload.distance_km / 35 * 60)
         high_minutes = float(percentile(values, 0.9)) if values else median_minutes * 1.35
         source = "simulated_median_fallback"
@@ -138,15 +137,14 @@ def estimate_duration(payload: TravelInput, history: list[dict] | None = None) -
 def evaluate_history() -> dict:
     records = load_history()
     train, validation, test = _split(records)
-    fit_records = train + validation
     actual = [row["duration_minutes"] for row in test]
     distances = [row["distance_km"] for row in test]
-    baseline_values = [row["duration_minutes"] for row in fit_records]
+    baseline_values = [row["duration_minutes"] for row in train]
     baseline_median = median(baseline_values)
     baseline_p90 = percentile(baseline_values, 0.9)
     baseline = _strategy_metrics(actual, [baseline_median] * len(test), [baseline_p90] * len(test), distances)
     baseline["p90_pinball_loss_minutes"] = round(_pinball(actual, [baseline_p90] * len(test), 0.9), 2)
-    model, p90_model, correction = _train_models(fit_records, validation, train)
+    model, p90_model, correction = _train_models(train, validation, train)
     predicted = model.predict(_features(test)).tolist()
     predicted_p90 = [value + correction for value in p90_model.predict(_features(test)).tolist()]
     trained = _strategy_metrics(actual, predicted, predicted_p90, distances)
@@ -190,11 +188,10 @@ def evaluate_routing_strategies() -> dict:
 
     records = load_history()
     train, validation, test = _split(records)
-    fit_records = train + validation
-    values = [row["duration_minutes"] for row in fit_records]
+    values = [row["duration_minutes"] for row in train]
     baseline_median = median(values)
     baseline_p90 = percentile(values, 0.9)
-    model, p90_model, correction = _train_models(fit_records, validation, train)
+    model, p90_model, correction = _train_models(train, validation, train)
     model_medians = model.predict(_features(test)).tolist()
     model_p90 = [value + correction for value in p90_model.predict(_features(test)).tolist()]
     city_coordinates = {
@@ -215,8 +212,6 @@ def evaluate_routing_strategies() -> dict:
         for index, record in enumerate(test):
             locations = [city_coordinates[record["origin_city"]], city_coordinates[record["destination_city"]]]
             distances, matrix_durations = build_matrix(locations)
-            geometry_distance_km += 2 * distances[0][1] / 1000
-            geometry_one_way_km += distances[0][1] / 1000
             matrix_durations[0][1] = round(medians[index])
             matrix_durations[1][0] = round(medians[index])
             try:
@@ -231,6 +226,8 @@ def evaluate_routing_strategies() -> dict:
                 continue
             if not sequence:
                 continue
+            geometry_distance_km += 2 * distances[0][1] / 1000
+            geometry_one_way_km += distances[0][1] / 1000
             planned_arrival = arrivals[0]
             actual_arrival = max(record["duration_minutes"], window_start)
             service_completion = actual_arrival + SERVICE_MINUTES
@@ -253,7 +250,9 @@ def evaluate_routing_strategies() -> dict:
         return {
             "p90_empirical_coverage": round(sum(actual <= high for actual, high in zip([row["duration_minutes"] for row in test], p90_values)) / len(test), 3),
             "true_delay_minutes_total": round(sum(item["true_delay_minutes"] for item in executions), 2),
-            "on_time_delivery_rate": round(sum(item["true_delay_minutes"] == 0 for item in executions) / len(executions), 3),
+            "orders_on_time": sum(item["true_delay_minutes"] == 0 for item in executions),
+            "on_time_served_rate": round(sum(item["true_delay_minutes"] == 0 for item in executions) / len(executions), 3),
+            "on_time_global_rate": round(sum(item["true_delay_minutes"] == 0 for item in executions) / len(test), 3),
             "waiting_minutes_total": round(sum(item["waiting_minutes"] for item in executions), 2),
             "distance_km_total": round(geometry_distance_km, 2),
             "one_way_geometry_distance_km_total": round(geometry_one_way_km, 2),
@@ -269,7 +268,8 @@ def evaluate_routing_strategies() -> dict:
         "definition": {
             "p90_empirical_coverage": "proportion of realized travel durations <= predicted P90",
             "true_delay_minutes_total": "sum(max(service completion - window end, 0))",
-            "on_time_delivery_rate": "proportion of deliveries with zero true delay",
+            "on_time_served_rate": "proportion of served orders with zero true delay",
+            "on_time_global_rate": "proportion of all test orders with zero true delay; unserved orders are not on time",
             "waiting_minutes_total": "sum(wait until the synthetic window opens)",
             "distance_km_total": "origin-to-destination-and-return geodesic distance from city coordinates",
             "orders_unserved": "orders not included in a feasible route",
@@ -285,6 +285,39 @@ def evaluate_routing_strategies() -> dict:
             "trained_calibrated_gradient_boosting": run_policy(model_medians, model_p90),
         },
         "chronological_split": {"train": len(train), "validation": len(validation), "test": len(test)},
+        "multi_stop_demo": _multi_stop_demo(),
+    }
+
+
+def _multi_stop_demo() -> dict:
+    """Reproducible local multi-stop feasibility scenario, not observed data."""
+    from backend.routing import SERVICE_MINUTES, build_matrix, solve_order
+
+    locations = [
+        (-7.625, 33.580),
+        (-7.620, 33.582),
+        (-7.615, 33.590),
+        (-7.618, 33.598),
+        (-7.608, 33.588),
+    ]
+    distances, durations = build_matrix(locations)
+    windows = [(0, 600), (0, 240), (20, 300), (40, 360), (60, 420)]
+    sequence, completions = solve_order([f"local-{index}" for index in range(4)], distances, durations, windows)
+    nodes = [0] + [index + 1 for index in sequence] + [0]
+    route_distance = sum(distances[first][second] for first, second in zip(nodes, nodes[1:])) / 1000
+    return {
+        "simulated": True,
+        "scenario": "deterministic local multi-stop feasibility and optimization",
+        "orders": 4,
+        "vehicles_used": 1,
+        "sequence": sequence,
+        "service_completion_minutes": [completions[index] for index in sequence],
+        "time_window_reference": "service_completion",
+        "service_minutes": SERVICE_MINUTES,
+        "distance_km": round(route_distance, 3),
+        "distance_units": "km geodesic matrix, depot return included",
+        "matrix": "demo-haversine-v1",
+        "realized_durations": "not observed; feasibility illustration only",
     }
 
 
