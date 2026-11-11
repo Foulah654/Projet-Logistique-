@@ -63,6 +63,11 @@ demonstration et les volumes Docker ont ete conserves.
   une erreur de planification.
 - La publication est transactionnelle, idempotente et refuse un plan perime.
   Les commandes non servies repondent avec un motif.
+- `POST /routes/plan` accepte maintenant `vehicle_codes`. Les commandes sont
+  reparties entre vehicules compatibles par depot, zone et capacite ; chaque
+  vehicule obtient sa route et les routes du plan sont publiees dans une seule
+  transaction. Une recette reelle a produit 2 routes, 0 commande non servie,
+  puis deux publications du meme plan ont retourne HTTP 200 sans doublon.
 
 ### Panne et secours
 
@@ -86,14 +91,26 @@ demonstration et les volumes Docker ont ete conserves.
   destination, heure et distance.
 - Reference : mediane historique et P90 historique.
 - Modele : `GradientBoostingRegressor`, entraine sur train + validation apres
-  separation temporelle, evalue sur test. Le P90 est estime par une regression
-  quantile.
+  separation temporelle, evalue sur test. Le P90 est estime par regression
+  quantile puis corrige par le maximum des residus de validation entrainee sur
+  train. Le test n'est pas utilise pour regler cette correction.
 - Evaluation locale actuelle sur ce jeu simule :
   - reference : MAE `54.67` min, retard cumule `462.0` min, P90 coverage
     `0.917`, distance `1283.0` km ;
-  - modele : MAE `5.8` min, retard cumule `69.65` min, P90 coverage `0.5`,
-    perte pinball P90 `3.04`, distance `1283.0` km ;
+  - modele calibre : MAE `5.8` min, retard cumule `69.65` min, P90 coverage
+    `1.0`, perte pinball P90 `2.31`, distance `1283.0` km ;
   - delta modele - reference : retard `-392.35` min, distance `0.0` km.
+- La couverture de validation apres correction est `1.0`, avec une correction
+  de `10.93` minutes. Cette valeur prudente illustre la faiblesse de seulement
+  12 observations de validation sur 60. Le retard cumule signifie
+  `sum(max(duree_reelle - mediane_predite, 0))`; la ponctualite signifie
+  `duree_reelle <= P90 predit`.
+- L'evaluation de planification `/prediction/routing-evaluation` reutilise le
+  meme solveur, les memes 12 commandes de test, une capacite et une matrice
+  identiques. Baseline et modele calibre servent a construire les durees de
+  planification ; chacun sert 12 commandes, 0 commande non servie, 1 vehicule
+  et `5.18` km. Ponctualite : `0.917` baseline contre `1.0` modele ; retard
+  cumule : `462.0` contre `69.65` minutes.
 - Ces chiffres sont simules, locaux et non representatifs du Maroc. La
   distance ne change pas ici car l'evaluation compare la prediction sur les
   memes trajets, sans pretendre mesurer une optimisation de route.
@@ -107,7 +124,7 @@ Commandes executees dans `.venv` :
 | Controle | Resultat |
 |---|---|
 | `python -m compileall -q backend tests` | OK |
-| `python -m pytest -q` | `12 passed`, 3 avertissements OR-Tools Swig |
+| `python -m pytest -q` | `14 passed`, 3 avertissements OR-Tools Swig |
 | `npm run lint` | OK lors du dernier build verifie |
 | `npm run build` | OK lors du dernier build verifie |
 | `pip-audit` | 0 vulnerabilite connue |
@@ -115,12 +132,19 @@ Commandes executees dans `.venv` :
 | evaluation prediction | OK, metriques ci-dessus |
 | contrainte temporelle OR-Tools | OK sur cas faisable ; fenetre impossible refusee |
 
-Recettes HTTP sur la base dediee deja executees : client A/B, idempotence,
-isolement, annulation, reservation, chargement, depart, livraison, flotte,
-chauffeur, incident, proposition de secours, approbation, transfert, plan de
-tournee et publication idempotente. La recette navigateur complete des trois
-acteurs et le test de concurrence multi-processus restent a rejouer apres les
-dernieres modifications du solveur et du secours.
+Recette navigateur executee sur `routewise_test_jalon1` : inscription et
+commande client, affectation et planification responsable, chargement/depart
+chauffeur, panne, creation et approbation du secours, transfert, connexion du
+chauffeur de secours et livraison finale `delivered`. Le plan a expose
+`time_window_enforced=true`, puis a ete publie avec HTTP 200.
+
+Recette de concurrence executee par plusieurs processus avec
+`scripts/verify_concurrency.py` sur la meme base dediee : sur une derniere
+unite, deux affectations concurrentes ont donne une seule reservation et une
+erreur `409`, avec stock `reserved=1`, `physical=1`. Deux publications
+concurrentes ont toutes deux ete idempotentes en `200`, sans double route.
+Deux transferts concurrents ont tous deux retourne `200`, avec une seule
+mission transferee et une seule commande `in_transit`.
 
 ## Securite et livraison
 
@@ -147,9 +171,6 @@ dernieres modifications du solveur et du secours.
   GPS reelle n'est revendiquee.
 - La limitation est en memoire de processus et ne remplace pas un rate limit
   distribue.
-- Les tests de concurrence lourds et la recette navigateur post-corrections
-  restent a executer. Les controles unitaires d'idempotence et d'isolement,
-  ainsi que les recettes HTTP precedentes, sont verifies.
-- Le solveur est borne a un vehicule par plan et a une matrice locale ; la
-  planification multi-vehicules et le repliage avance restent a developper.
+- L'affectation multi-vehicules est heuristique avant l'optimisation de chaque
+  route ; une optimisation globale multi-depots reste possible.
 - Aucun resultat IA ne doit etre generalise a toutes les villes du Maroc.

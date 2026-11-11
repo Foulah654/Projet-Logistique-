@@ -8,7 +8,7 @@ from starlette.requests import Request
 from backend.auth import check_write_request, token_digest
 from backend.orders import OrderInput, order_fingerprint, order_identifier
 from backend.fleet import DriverInput, VehicleInput
-from backend.routing import build_matrix, haversine_km, solve_order
+from backend.routing import RoutePlanInput, build_matrix, haversine_km, solve_order
 from backend.prediction import TravelInput, estimate_duration, evaluate_history
 from backend.security import hash_password, verify_password
 
@@ -173,6 +173,13 @@ def test_solver_uses_hard_time_windows_and_service_time() -> None:
     assert 30 <= arrivals[1] <= 50
     with pytest.raises(HTTPException):
         solve_order(["order-a", "order-b"], distances, durations, [(0, 100), (0, 5), (0, 5)])
+
+
+def test_route_plan_accepts_multiple_vehicles_but_requires_one_selector() -> None:
+    plan = RoutePlanInput(vehicle_codes=["VEH-CASA-01", "VEH-CASA-02"], order_ids=["order-a"])
+    assert plan.selected_vehicle_codes == ["VEH-CASA-01", "VEH-CASA-02"]
+    with pytest.raises(ValueError):
+        RoutePlanInput(vehicle_code="VEH-CASA-01", vehicle_codes=["VEH-CASA-02"], order_ids=["order-a"])
 
 
 def test_simulated_prediction_has_fallback_and_evaluation_metrics() -> None:

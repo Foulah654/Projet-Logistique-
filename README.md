@@ -1,19 +1,19 @@
 # RouteWise
 
-RouteWise est une démonstration locale de coordination de dépôts, stocks,
-véhicules, chauffeurs et livraisons pour le PFA IA & Data de l’EMSI.
+RouteWise est une demonstration locale de coordination de depots, stocks,
+vehicules, chauffeurs et livraisons pour le PFA IA & Data de l'EMSI.
 
-## Pré-requis
+## Prerequis
 
 - Windows PowerShell
-- Python 3.11 avec l’environnement `.venv`
+- Python 3.11 avec `.venv`
 - Node.js/npm
 - Docker Desktop avec Compose
 
-Les secrets restent dans `.env` local et ne doivent jamais être copiés dans le
-chat, un commit ou le bundle frontend.
+Les secrets restent dans `.env` local. Ne jamais les copier dans un commit,
+le chat ou le bundle frontend.
 
-## Démarrage local
+## Demarrage local
 
 ```powershell
 docker compose up -d
@@ -26,53 +26,76 @@ Dans une seconde console :
 ```powershell
 Set-Location frontend
 npm install
-npm run dev -- --host 127.0.0.1
+npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
 Ouvrir `http://127.0.0.1:5173`. Le proxy Vite envoie `/api` vers FastAPI.
-Pour arrêter sans supprimer les données : `Ctrl+C`, puis
-`docker compose stop`. Ne pas utiliser `docker compose down -v`.
+Pour arreter sans supprimer les donnees : `Ctrl+C`, puis
+`docker compose stop`. Ne jamais utiliser `docker compose down -v`.
 
-Le responsable initial est créé séparément, à la demande, avec :
+Le responsable initial est cree separement, a la demande, avec :
 
 ```powershell
 & .\.venv\Scripts\python.exe -m backend.create_admin
 ```
 
-## Scénario de démonstration
+## Scenario reproductible
 
-1. Inscrire un client dans l’interface, se connecter et saisir une commande
-   Casablanca avec créneau, zone et coordonnées.
-2. Vérifier l’historique client, puis connecter le responsable dans une autre
-   session et affecter la commande au dépôt.
-3. Créer/provisionner un chauffeur et un véhicule, attribuer la commande,
-   charger puis faire partir la mission.
-4. Utiliser la carte et proposer une tournée pour des commandes coordonnées.
-   La matrice et les durées de cette version sont simulées et versionnées.
-5. Signaler une panne, proposer un secours, faire approuver puis confirmer le
-   transfert. Le transfert ne déduit pas une seconde fois le stock.
-6. Consulter `/docs` localement ou les écrans pour observer les statuts.
+1. Dans l'interface, inscrire un client, se connecter et creer une commande
+   Casablanca avec zone, coordonnees et creneau futur.
+2. Dans une session responsable, affecter la commande au depot, provisionner
+   un chauffeur et un vehicule, puis attribuer la commande.
+3. Utiliser `POST /routes/plan` avec `vehicle_codes` pour proposer une tournee
+   multi-vehicules. Chaque vehicule respecte son depot, sa zone, sa capacite
+   et les fenetres horaires. Les commandes non servies contiennent un motif.
+4. Publier le plan avec `POST /routes/{plan_id}/publish`. La publication est
+   transactionnelle et repetable.
+5. Dans l'espace chauffeur, charger puis demarrer la mission. Signaler une
+   panne ; le responsable propose, approuve et transfere le secours.
+6. Connecter le chauffeur de secours et confirmer la livraison. Le transfert
+   conserve les livraisons terminees et ne deduit pas le stock une seconde fois.
 
-## Vérifications
+Les routes de gestion de flotte et de secours sont accessibles au responsable ;
+l'espace chauffeur ne retourne que les missions du chauffeur connecte.
+
+## IA et evaluation
 
 ```powershell
 & .\.venv\Scripts\python.exe -m pytest -q
+```
+
+Le jeu `data/simulated_travel_history.csv` contient 60 observations synthetiques.
+Le decoupage est chronologique 36/12/12. Le modele utilise train pour
+l'apprentissage, validation pour la correction P90 et test uniquement pour la
+mesure finale. L'endpoint responsable `/api/prediction/evaluation` compare la
+mediane de reference et Gradient Boosting. `/api/prediction/routing-evaluation`
+compare ensuite les deux politiques dans le meme solveur sur les memes
+commandes, ressources et matrice.
+
+Le P90 est corrige par le maximum du residu de validation ; avec seulement 12
+lignes de validation, cette calibration est volontairement prudente et peut
+etre instable. Le test ne sert jamais a regler le modele.
+
+## Verification livraison
+
+```powershell
 & .\.venv\Scripts\python.exe -m compileall -q backend tests
+& .\.venv\Scripts\python.exe -m pytest -q
 Set-Location frontend
 npm run lint
 npm run build
 npm audit --omit=dev
 ```
 
-`pip-audit` est exécuté dans l’environnement de développement. Les recettes
-mutantes ont utilisé une base MongoDB dédiée séparée de la démonstration.
-L’état détaillé et les contrôles non exécutés sont dans
-`docs/AVANCEMENT.md`.
+Gitleaks doit etre lance sur les fichiers et l'historique. Les recettes qui
+modifient MongoDB utilisent une base dediee, par exemple
+`routewise_test_jalon1`, jamais la base de demonstration. Aucun deploiement
+public n'est prevu.
 
 ## Limites
 
-Les durées de trajet et les résultats IA sont simulés, l’historique n’est pas
-une donnée réelle sous licence, et aucune couverture de toutes les villes du
-Maroc n’est revendiquée. OSRM réel, apprentissage supervisé, fenêtres horaires
-complètes du solveur, position GPS réelle et audit historique Gitleaks restent
-à traiter avant toute livraison publique. Aucun déploiement public n’est prévu.
+Les matrices, durees et observations IA sont simulees et ne proviennent pas
+d'OSRM ou de GPS reel. Les metriques ne representent pas toutes les villes du
+Maroc. La limitation API est locale au processus. Le solveur multi-vehicules
+reste une affectation heuristique avant OR-Tools, avec une matrice locale ; une
+optimisation globale multi-depots plus riche reste possible.
