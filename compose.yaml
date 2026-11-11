@@ -1,0 +1,33 @@
+services:
+  mongodb:
+    image: mongo:8.0
+    ports:
+      - "127.0.0.1:27018:27017"
+
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:?Variable requise}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Variable requise}
+      MONGO_DB: ${MONGO_DB:?Variable requise}
+      MONGO_APP_USER: ${MONGO_APP_USER:?Variable requise}
+      MONGO_APP_PASSWORD: ${MONGO_APP_PASSWORD:?Variable requise}
+
+    volumes:
+      - routewise_mongo_data:/data/db
+      - ./infra/mongo/init-app.js:/docker-entrypoint-initdb.d/init-app.js:ro
+      - ./infra/mongo/secrets/keyfile:/run/routewise-keyfile:ro
+
+    command:
+      - bash
+      - -c
+      - |
+        set -e
+        cp /run/routewise-keyfile /tmp/mongo-keyfile
+        chown mongodb:mongodb /tmp/mongo-keyfile
+        chmod 400 /tmp/mongo-keyfile
+        exec /usr/local/bin/docker-entrypoint.sh mongod \
+          --replSet rs0 \
+          --keyFile /tmp/mongo-keyfile \
+          --bind_ip_all
+
+volumes:
+  routewise_mongo_data:

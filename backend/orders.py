@@ -1,0 +1,322 @@
+import hashlib
+from datetime import datetime, timezone
+from uuid import UUID
+from pymongo.read_concern import ReadConcern
+from pymongo.write_concern import WriteConcern
+
+from backend.auth import require_responsable
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    model_validator,
+)
+from pymongo.errors import DuplicateKeyError
+
+from backend.auth import check_write_request, current_user
+
+
+router = APIRouter(prefix="/orders", tags=["Commandes"])
+
+
+class OrderInput(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        str_strip_whitespace=True,
+    )
+
+    request_id: UUID
+    product_code: str = Field(min_length=1, max_length=50)
+    quantity: int = Field(strict=True, ge=1, le=1000)
+    address: str = Field(min_length=5, max_length=300)
+    city: str = Field(min_length=2, max_length=100)
+    window_start: AwareDatetime
+    window_end: AwareDatetime
+
+    @model_validator(mode="after")
+    def validate_window(self):
+        if self.window_end <= self.window_start:
+            raise ValueError(
+                "La fin du créneau doit être après son début."
+            )
+        return self
+
+
+def require_client(user=Depends(current_user)):
+    if user["role"] != "client":
+        raise HTTPException(status_code=403, detail="Accès client requis")
+    return user
+
+
+@router.post(
+    "",
+    status_code=201,
+    dependencies=[Depends(check_write_request)],
+)
+def create_order(
+    payload: OrderInput,
+    request: Request,
+    response: Response,
+    user=Depends(require_client),
+):
+    database = request.app.state.database
+    response.headers["Cache-Control"] = "no-store"
+
+    # Une même demande du même client produit le même identifiant.
+    order_id = hashlib.sha256(
+        f"{user['_id']}:{payload.request_id}".encode("utf-8")
+    ).hexdigest()
+
+    content = payload.model_dump(exclude={"request_id"})
+    content["window_start"] = payload.window_start.astimezone(timezone.utc)
+    content["window_end"] = payload.window_end.astimezone(timezone.utc)
+
+    fingerprint = hashlib.sha256(
+        payload.model_dump_json(exclude={"request_id"}).encode("utf-8")
+    ).hexdigest()
+
+    existing = database.orders.find_one({"_id": order_id})
+
+    if existing:
+        if existing["request_fingerprint"] != fingerprint:
+            raise HTTPException(
+                status_code=409,
+                detail="Cet identifiant de demande a déjà été utilisé.",
+            )
+        response.status_code = 200
+        return {"id": order_id, "status": existing["status"]}
+
+    now = datetime.now(timezone.utc)
+
+    if content["window_start"] <= now:
+        raise HTTPException(
+            status_code=422,
+            detail="Le créneau doit commencer dans le futur.",
+        )
+
+    product = database.products.find_one(
+        {"code": payload.product_code}
+    )
+
+    if product is None:
+        raise HTTPException(status_code=404, detail="Produit introuvable")
+
+    order = {
+        "_id": order_id,
+        "client_id": user["_id"],
+        **content,
+        "request_fingerprint": fingerprint,
+        "status": "pending_assignment",
+        "created_at": now,
+    }
+
+    try:
+        database.orders.insert_one(order)
+    except DuplicateKeyError:
+        existing = database.orders.find_one({"_id": order_id})
+
+        if (
+            existing is None
+            or existing["request_fingerprint"] != fingerprint
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Conflit sur la demande de commande.",
+            ) from None
+
+        response.status_code = 200
+        return {"id": order_id, "status": existing["status"]}
+
+    return {"id": order_id, "status": order["status"]}
+
+
+@router.get("/mine")
+def list_my_orders(
+    request: Request,
+    response: Response,
+    user=Depends(require_client),
+):
+    response.headers["Cache-Control"] = "no-store"
+
+    orders = list(
+        request.app.state.database.orders.find(
+            {"client_id": user["_id"]},
+            {
+                "_id": 1,
+                "product_code": 1,
+                "quantity": 1,
+                "address": 1,
+                "city": 1,
+                "window_start": 1,
+                "window_end": 1,
+                "status": 1,
+                "depot_code": 1,
+                "created_at": 1,
+            },
+        )
+        .sort([("created_at", -1), ("_id", -1)])
+        .limit(50)
+    )
+
+    for order in orders:
+        order["id"] = str(order.pop("_id"))
+
+    return {"items": orders}
+
+@router.post(
+    "/{order_id}/assign",
+    dependencies=[Depends(check_write_request)],
+)
+def assign_order(
+    order_id: str,
+    request: Request,
+    response: Response,
+    responsable=Depends(require_responsable),
+):
+    database = request.app.state.database
+    response.headers["Cache-Control"] = "no-store"
+
+    def reserve_in_transaction(session):
+        order = database.orders.find_one(
+            {"_id": order_id},
+            session=session,
+        )
+
+        if order is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Commande introuvable",
+            )
+
+        # Répéter l’appel ne réserve pas une deuxième fois.
+        if order["status"] == "stock_reserved":
+            return {
+                "id": order_id,
+                "status": order["status"],
+                "depot_code": order["depot_code"],
+            }
+
+        if order["status"] != "pending_assignment":
+            raise HTTPException(
+                status_code=409,
+                detail="Cette commande ne peut pas être affectée.",
+            )
+
+        if order["window_end"] <= datetime.now(timezone.utc):
+            raise HTTPException(
+                status_code=409,
+                detail="Le créneau est expiré. Une nouvelle commande est requise.",
+            )
+
+        product = database.products.find_one(
+            {"code": order["product_code"]},
+            session=session,
+        )
+
+        if product is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Le produit de la commande est introuvable.",
+            )
+
+        required_capacity = (
+            order["quantity"] * product["capacity_units"]
+        )
+
+        depots = list(
+            database.depots.find(
+                {"active": True},
+                session=session,
+            )
+        )
+
+        destination_city = order["city"].strip().casefold()
+
+        depots.sort(
+            key=lambda depot: (
+                depot["city"].strip().casefold() != destination_city,
+                depot["code"],
+            )
+        )
+
+        selected_depot = None
+
+        for depot in depots:
+            vehicle = database.vehicles.find_one(
+                {
+                    "depot_code": depot["code"],
+                    "status": "available",
+                    "capacity": {"$gte": required_capacity},
+                },
+                session=session,
+            )
+
+            if vehicle is None:
+                continue
+
+            stock_result = database.stocks.update_one(
+                {
+                    "depot_code": depot["code"],
+                    "product_code": order["product_code"],
+                    "$expr": {
+                        "$gte": [
+                            {
+                                "$subtract": [
+                                    "$physical_quantity",
+                                    "$reserved_quantity",
+                                ]
+                            },
+                            order["quantity"],
+                        ]
+                    },
+                },
+                {"$inc": {"reserved_quantity": order["quantity"]}},
+                session=session,
+            )
+
+            if stock_result.modified_count == 1:
+                selected_depot = depot["code"]
+                break
+
+        if selected_depot is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Aucun dépôt ne dispose du stock et de la capacité requis.",
+            )
+
+        update_result = database.orders.update_one(
+            {
+                "_id": order_id,
+                "status": "pending_assignment",
+            },
+            {
+                "$set": {
+                    "status": "stock_reserved",
+                    "depot_code": selected_depot,
+                    "assigned_at": datetime.now(timezone.utc),
+                    "assigned_by": responsable["_id"],
+                }
+            },
+            session=session,
+        )
+
+        if update_result.modified_count != 1:
+            raise HTTPException(
+                status_code=409,
+                detail="La commande a changé. Actualise les données.",
+            )
+
+        return {
+            "id": order_id,
+            "status": "stock_reserved",
+            "depot_code": selected_depot,
+        }
+
+    with database.client.start_session() as session:
+        return session.with_transaction(
+            reserve_in_transaction,
+            read_concern=ReadConcern("snapshot"),
+            write_concern=WriteConcern("majority"),
+        )

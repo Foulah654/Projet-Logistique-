@@ -1,0 +1,20 @@
+# Environnement Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Secrets locaux
+.env
+.env.*
+!.env.example
+
+# Dépendances et compilation frontend
+node_modules/
+dist/
+
+# Journaux
+*.log
+backups/
+infra/mongo/secrets/

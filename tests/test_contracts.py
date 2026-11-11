@@ -1,0 +1,76 @@
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+from starlette.requests import Request
+
+from backend.auth import check_write_request, token_digest
+from backend.orders import OrderInput
+from backend.security import hash_password, verify_password
+
+
+def make_request(headers: list[tuple[bytes, bytes]]) -> Request:
+    return Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/orders",
+            "headers": headers,
+            "client": ("127.0.0.1", 50000),
+        }
+    )
+
+
+def test_write_request_requires_routewise_header() -> None:
+    with pytest.raises(HTTPException) as error:
+        check_write_request(make_request([]))
+
+    assert error.value.status_code == 403
+
+
+def test_write_request_rejects_unknown_origin() -> None:
+    request = make_request(
+        [
+            (b"x-routewise-request", b"1"),
+            (b"origin", b"https://evil.example"),
+        ]
+    )
+
+    with pytest.raises(HTTPException) as error:
+        check_write_request(request)
+
+    assert error.value.status_code == 403
+
+
+def test_argon2id_password_round_trip() -> None:
+    password = "RouteWise-test-password"
+    stored_hash = hash_password(password)
+
+    assert stored_hash.startswith("$argon2id$")
+    assert verify_password(password, stored_hash)
+    assert not verify_password("wrong-password", stored_hash)
+
+
+def test_order_window_is_aware_and_in_the_right_order() -> None:
+    start = datetime.now(timezone.utc).replace(microsecond=0)
+    order = OrderInput(
+        request_id=uuid4(),
+        product_code="PRD-001",
+        quantity=2,
+        address="10 rue de Casablanca",
+        city="Casablanca",
+        window_start=start,
+        window_end=start + timedelta(hours=1),
+    )
+
+    assert order.window_start.tzinfo is not None
+
+
+def test_token_digest_is_one_way_length_and_deterministic() -> None:
+    token = "demo-token"
+    digest = token_digest(token)
+
+    assert digest == token_digest(token)
+    assert digest != token
+    assert len(digest) == 64
