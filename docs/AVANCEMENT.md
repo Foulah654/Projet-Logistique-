@@ -138,10 +138,8 @@ dernieres modifications du solveur et du secours.
 - `npm audit` complet signale encore quatre alertes moderees dans des outils
   ESLint/minimatch de developpement. Le correctif automatique impose une
   rupture majeure et n'a pas ete applique.
-- Gitleaks n'est pas encore installe dans l'environnement. Le scan regex des
-  fichiers suivis/stages n'a detecte aucun motif de cle privee, cle AWS ou URI
-  Mongo avec secret ; le scan Gitleaks des fichiers et de l'historique reste a
-  executer avec le binaire officiel.
+- Gitleaks 8.30.1 a ete installe localement avec winget. Les scans Gitleaks
+  des fichiers et de l'historique ont termine avec `no leaks found`.
 
 ## Limites restantes
 
@@ -149,8 +147,9 @@ dernieres modifications du solveur et du secours.
   GPS reelle n'est revendiquee.
 - La limitation est en memoire de processus et ne remplace pas un rate limit
   distribue.
-- Les tests de concurrence lourds, le scan Gitleaks officiel et la recette
-  navigateur post-corrections restent a executer.
+- Les tests de concurrence lourds et la recette navigateur post-corrections
+  restent a executer. Les controles unitaires d'idempotence et d'isolement,
+  ainsi que les recettes HTTP precedentes, sont verifies.
 - Le solveur est borne a un vehicule par plan et a une matrice locale ; la
   planification multi-vehicules et le repliage avance restent a developper.
 - Aucun resultat IA ne doit etre generalise a toutes les villes du Maroc.
