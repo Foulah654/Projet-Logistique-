@@ -36,6 +36,9 @@ export default function ClientSpace({ user }) {
     quantity: "1",
     address: "",
     city: "",
+    zone: "",
+    latitude: "",
+    longitude: "",
     window_start: "",
     window_end: "",
   });
@@ -117,6 +120,18 @@ export default function ClientSpace({ user }) {
 
       requestId.current ??= crypto.randomUUID();
 
+      if ((form.latitude === "") !== (form.longitude === "")) {
+        throw new Error("Renseigne les deux coordonnées ou aucune.");
+      }
+
+      const location =
+        form.latitude === "" && form.longitude === ""
+          ? {}
+          : {
+              latitude: Number(form.latitude),
+              longitude: Number(form.longitude),
+            };
+
       await clientApi("/orders", {
         method: "POST",
         headers: {
@@ -125,6 +140,10 @@ export default function ClientSpace({ user }) {
         },
         body: JSON.stringify({
           ...form,
+          zone: form.zone || null,
+          latitude: undefined,
+          longitude: undefined,
+          ...location,
           quantity: Number(form.quantity),
           request_id: requestId.current,
           window_start: start.toISOString(),
@@ -256,6 +275,39 @@ export default function ClientSpace({ user }) {
             value={form.city}
             onChange={updateField}
             required
+          />
+
+          <label htmlFor="zone">Zone de livraison (facultatif)</label>
+          <input
+            id="zone"
+            name="zone"
+            maxLength={100}
+            value={form.zone}
+            onChange={updateField}
+          />
+
+          <label htmlFor="latitude">Latitude (facultatif)</label>
+          <input
+            id="latitude"
+            name="latitude"
+            type="number"
+            min="-90"
+            max="90"
+            step="any"
+            value={form.latitude}
+            onChange={updateField}
+          />
+
+          <label htmlFor="longitude">Longitude (facultatif)</label>
+          <input
+            id="longitude"
+            name="longitude"
+            type="number"
+            min="-180"
+            max="180"
+            step="any"
+            value={form.longitude}
+            onChange={updateField}
           />
 
           <label htmlFor="start">Début du créneau</label>

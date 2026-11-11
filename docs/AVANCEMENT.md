@@ -126,3 +126,31 @@ et ne doivent pas être présentés au jury comme des résultats métier.
 - Le jalon 1 est validé sur la base dédiée ; une recette équivalente avec les
   comptes réels de démonstration n’a volontairement pas été exécutée pour ne
   pas modifier leurs commandes ou réservations.
+
+## Jalon 2 — flotte et espace chauffeur, socle opérationnel
+
+### Implémenté
+
+- Provisionnement des comptes chauffeur réservé au responsable ; le rôle ne
+  vient jamais de l’inscription publique.
+- Création de véhicules avec dépôt, capacité et zones desservies, attribution
+  d’un chauffeur actif et refus d’accès flotte pour un client.
+- Attribution atomique d’une commande réservée à un véhicule compatible et à
+  son chauffeur ; le chauffeur ne reçoit que ses propres missions.
+- Les commandes acceptent une zone et une paire latitude/longitude optionnelle,
+  avec validation serveur de la paire et des bornes géographiques.
+- Espace chauffeur API : lecture des missions, chargement/départ via les
+  transitions protégées, et signalement d’une panne. L’incident immobilise le
+  véhicule et fait passer la commande à `incident` dans une transaction.
+
+### Recette dédiée réellement exécutée
+
+- Responsable : 3 véhicules initiaux, création d’un chauffeur, création d’un
+  véhicule `VEH-TEST-01` et attribution réussie.
+- Client : accès flotte refusé par `403`.
+- Chauffeur : une mission lui est visible, chargement et départ réussissent,
+  puis la panne simulée produit `incident` et le véhicule devient
+  `unavailable`.
+
+La proposition de véhicule de secours, le transfert physique des colis et la
+replanification après incident ne sont pas encore implémentés.

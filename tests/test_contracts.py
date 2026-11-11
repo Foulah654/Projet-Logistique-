@@ -7,6 +7,7 @@ from starlette.requests import Request
 
 from backend.auth import check_write_request, token_digest
 from backend.orders import OrderInput, order_fingerprint, order_identifier
+from backend.fleet import DriverInput, VehicleInput
 from backend.security import hash_password, verify_password
 
 
@@ -103,3 +104,43 @@ def test_order_fingerprint_ignores_only_request_id() -> None:
 
     assert order_fingerprint(first) == order_fingerprint(second)
     assert order_fingerprint(first) != order_fingerprint(changed)
+
+
+def test_order_coordinates_must_be_a_complete_valid_pair() -> None:
+    start = datetime.now(timezone.utc).replace(microsecond=0)
+    common = {
+        "request_id": uuid4(),
+        "product_code": "PRD-001",
+        "quantity": 1,
+        "address": "10 rue de Casablanca",
+        "city": "Casablanca",
+        "window_start": start,
+        "window_end": start + timedelta(hours=1),
+    }
+
+    with pytest.raises(ValueError):
+        OrderInput(**common, latitude=33.58)
+    with pytest.raises(ValueError):
+        OrderInput(**common, latitude=91, longitude=-7.62)
+
+
+def test_driver_input_cannot_self_assign_a_privileged_role() -> None:
+    with pytest.raises(ValueError):
+        DriverInput(
+            name="Driver",
+            email="driver@example.com",
+            password="Driver-test-password-2026!",
+            role="responsable",
+        )
+
+
+def test_vehicle_capacity_and_zone_contract() -> None:
+    vehicle = VehicleInput(
+        code="VEH-CASA-TEST",
+        depot_code="DEP-CASA",
+        capacity=50,
+        zones=["CASA-CENTRE"],
+    )
+
+    assert vehicle.capacity == 50
+    assert vehicle.zones == ["CASA-CENTRE"]

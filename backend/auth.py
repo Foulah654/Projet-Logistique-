@@ -121,6 +121,13 @@ def require_responsable(user=Depends(current_user)):
     return user
 
 
+def require_chauffeur(user=Depends(current_user)):
+    if user["role"] != "chauffeur":
+        raise HTTPException(status_code=403, detail="Accès chauffeur requis")
+
+    return user
+
+
 @router.post("/login", dependencies=[Depends(check_write_request)])
 def login(payload: LoginInput, request: Request, response: Response):
     check_login_limit(request)

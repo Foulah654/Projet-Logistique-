@@ -1,0 +1,332 @@
+from datetime import datetime, timezone
+
+from bson import ObjectId
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr
+from pymongo.errors import DuplicateKeyError
+
+from backend.auth import (
+    check_write_request,
+    require_chauffeur,
+    require_responsable,
+)
+from backend.security import hash_password
+
+
+router = APIRouter(prefix="/fleet", tags=["Flotte et chauffeurs"])
+
+
+class VehicleInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    code: str = Field(min_length=2, max_length=50, pattern=r"^[A-Z0-9-]+$")
+    depot_code: str = Field(min_length=2, max_length=50)
+    capacity: int = Field(strict=True, ge=1, le=100_000)
+    zones: list[str] = Field(default_factory=list, max_length=100)
+
+
+class DriverInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=2, max_length=100)
+    email: EmailStr
+    password: SecretStr = Field(min_length=15, max_length=128)
+
+
+class DriverAssignment(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    driver_id: str = Field(min_length=1, max_length=40)
+
+
+def _object_id(value: str) -> ObjectId:
+    if not ObjectId.is_valid(value):
+        raise HTTPException(status_code=422, detail="Identifiant chauffeur invalide")
+    return ObjectId(value)
+
+
+@router.get(
+    "/vehicles",
+    dependencies=[Depends(require_responsable)],
+)
+def list_vehicles(request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    vehicles = list(
+        request.app.state.database.vehicles.find(
+            {},
+            {
+                "_id": 0,
+                "code": 1,
+                "depot_code": 1,
+                "capacity": 1,
+                "status": 1,
+                "zones": 1,
+                "driver_id": 1,
+            },
+        ).sort("code", 1).limit(200)
+    )
+    for vehicle in vehicles:
+        if "driver_id" in vehicle:
+            vehicle["driver_id"] = str(vehicle["driver_id"])
+    return {"items": vehicles}
+
+
+@router.post(
+    "/vehicles",
+    status_code=201,
+    dependencies=[Depends(check_write_request)],
+)
+def create_vehicle(
+    payload: VehicleInput,
+    request: Request,
+    response: Response,
+    responsable=Depends(require_responsable),
+):
+    database = request.app.state.database
+    if database.depots.find_one({"code": payload.depot_code, "active": True}) is None:
+        raise HTTPException(status_code=422, detail="Dépôt actif introuvable")
+
+    vehicle = {
+        **payload.model_dump(),
+        "status": "available",
+        "created_at": datetime.now(timezone.utc),
+        "created_by": responsable["_id"],
+    }
+    try:
+        database.vehicles.insert_one(vehicle)
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail="Ce véhicule existe déjà") from None
+    response.headers["Cache-Control"] = "no-store"
+    return {"code": vehicle["code"], "status": vehicle["status"]}
+
+
+@router.post(
+    "/drivers",
+    status_code=201,
+    dependencies=[Depends(check_write_request)],
+)
+def create_driver(
+    payload: DriverInput,
+    request: Request,
+    response: Response,
+    responsable=Depends(require_responsable),
+):
+    database = request.app.state.database
+    email = str(payload.email)
+    driver = {
+        "name": payload.name,
+        "email": email,
+        "email_key": email.casefold(),
+        "password_hash": hash_password(payload.password.get_secret_value()),
+        "role": "chauffeur",
+        "is_active": True,
+        "created_at": datetime.now(timezone.utc),
+        "created_by": responsable["_id"],
+    }
+    try:
+        database.users.insert_one(driver)
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail="Ce compte existe déjà") from None
+    response.headers["Cache-Control"] = "no-store"
+    return {"id": str(driver["_id"]), "email": email, "role": "chauffeur"}
+
+
+@router.post(
+    "/vehicles/{vehicle_code}/driver",
+    dependencies=[Depends(check_write_request)],
+)
+def assign_driver(
+    vehicle_code: str,
+    payload: DriverAssignment,
+    request: Request,
+    response: Response,
+    responsable=Depends(require_responsable),
+):
+    database = request.app.state.database
+    driver_id = _object_id(payload.driver_id)
+    driver = database.users.find_one(
+        {"_id": driver_id, "role": "chauffeur", "is_active": True},
+        {"_id": 1},
+    )
+    if driver is None:
+        raise HTTPException(status_code=404, detail="Chauffeur introuvable")
+
+    updated = database.vehicles.update_one(
+        {"code": vehicle_code, "status": {"$in": ["available", "assigned"]}},
+        {"$set": {"driver_id": driver_id, "status": "assigned", "updated_by": responsable["_id"]}},
+    )
+    if updated.modified_count != 1:
+        raise HTTPException(status_code=409, detail="Véhicule indisponible ou introuvable")
+    response.headers["Cache-Control"] = "no-store"
+    return {"code": vehicle_code, "driver_id": str(driver_id), "status": "assigned"}
+
+
+@router.post(
+    "/orders/{order_id}/assign",
+    dependencies=[Depends(check_write_request)],
+)
+def assign_order_driver(
+    order_id: str,
+    payload: DriverAssignment,
+    request: Request,
+    response: Response,
+    responsable=Depends(require_responsable),
+):
+    database = request.app.state.database
+    driver_id = _object_id(payload.driver_id)
+
+    def assign_in_transaction(session):
+        order = database.orders.find_one({"_id": order_id}, session=session)
+        if order is None:
+            raise HTTPException(status_code=404, detail="Commande introuvable")
+        if order.get("driver_id") == driver_id:
+            return {
+                "id": order_id,
+                "driver_id": str(driver_id),
+                "vehicle_code": order.get("vehicle_code"),
+                "status": order["status"],
+            }
+        if order["status"] != "stock_reserved":
+            raise HTTPException(
+                status_code=409,
+                detail="Seule une commande réservée peut être attribuée.",
+            )
+
+        vehicle = database.vehicles.find_one(
+            {
+                "driver_id": driver_id,
+                "status": "assigned",
+                "capacity": {"$gte": order["quantity"]},
+            },
+            session=session,
+        )
+        if vehicle is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Aucun véhicule compatible n'est attribué à ce chauffeur.",
+            )
+
+        updated = database.orders.update_one(
+            {"_id": order_id, "status": "stock_reserved", "driver_id": {"$exists": False}},
+            {
+                "$set": {
+                    "driver_id": driver_id,
+                    "vehicle_code": vehicle["code"],
+                    "assigned_driver_at": datetime.now(timezone.utc),
+                    "assigned_driver_by": responsable["_id"],
+                }
+            },
+            session=session,
+        )
+        if updated.modified_count != 1:
+            raise HTTPException(status_code=409, detail="La commande a déjà un chauffeur.")
+        return {
+            "id": order_id,
+            "driver_id": str(driver_id),
+            "vehicle_code": vehicle["code"],
+            "status": order["status"],
+        }
+
+    with database.client.start_session() as session:
+        result = session.with_transaction(assign_in_transaction)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.get(
+    "/driver/missions",
+    dependencies=[Depends(require_chauffeur)],
+)
+def list_driver_missions(request: Request, response: Response, chauffeur=Depends(require_chauffeur)):
+    response.headers["Cache-Control"] = "no-store"
+    missions = list(
+        request.app.state.database.orders.find(
+            {"driver_id": chauffeur["_id"]},
+            {
+                "_id": 1,
+                "product_code": 1,
+                "quantity": 1,
+                "address": 1,
+                "city": 1,
+                "zone": 1,
+                "latitude": 1,
+                "longitude": 1,
+                "window_start": 1,
+                "window_end": 1,
+                "status": 1,
+                "depot_code": 1,
+                "vehicle_code": 1,
+            },
+        ).sort([("window_start", 1), ("_id", 1)]).limit(100)
+    )
+    for mission in missions:
+        mission["id"] = str(mission.pop("_id"))
+    return {"items": missions}
+
+
+class IncidentInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    kind: str = Field(min_length=2, max_length=50)
+    description: str = Field(min_length=5, max_length=500)
+
+
+@router.post(
+    "/driver/missions/{order_id}/incident",
+    dependencies=[Depends(check_write_request)],
+)
+def report_incident(
+    order_id: str,
+    payload: IncidentInput,
+    request: Request,
+    response: Response,
+    chauffeur=Depends(require_chauffeur),
+):
+    database = request.app.state.database
+
+    def incident_in_transaction(session):
+        order = database.orders.find_one(
+            {"_id": order_id, "driver_id": chauffeur["_id"]},
+            session=session,
+        )
+        if order is None:
+            raise HTTPException(status_code=404, detail="Mission introuvable")
+        if order["status"] == "incident":
+            return {"id": order_id, "status": "incident"}
+        if order["status"] not in {"loaded", "in_transit"}:
+            raise HTTPException(status_code=409, detail="Incident impossible dans ce statut")
+
+        incident_id = f"incident-{order_id}"
+        database.incidents.update_one(
+            {"_id": incident_id},
+            {
+                "$setOnInsert": {
+                    "order_id": order_id,
+                    "vehicle_code": order.get("vehicle_code"),
+                    "driver_id": chauffeur["_id"],
+                    "kind": payload.kind,
+                    "description": payload.description,
+                    "status": "open",
+                    "created_at": datetime.now(timezone.utc),
+                }
+            },
+            upsert=True,
+            session=session,
+        )
+        if order.get("vehicle_code"):
+            database.vehicles.update_one(
+                {"code": order["vehicle_code"], "driver_id": chauffeur["_id"]},
+                {"$set": {"status": "unavailable", "unavailable_reason": "incident"}},
+                session=session,
+            )
+        database.orders.update_one(
+            {"_id": order_id, "status": {"$in": ["loaded", "in_transit"]}},
+            {"$set": {"status": "incident", "incident_id": incident_id}},
+            session=session,
+        )
+        return {"id": order_id, "status": "incident", "incident_id": incident_id}
+
+    with database.client.start_session() as session:
+        result = session.with_transaction(incident_in_transaction)
+    response.headers["Cache-Control"] = "no-store"
+    return result

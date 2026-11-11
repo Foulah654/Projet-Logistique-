@@ -47,6 +47,9 @@ class OrderInput(BaseModel):
     quantity: int = Field(strict=True, ge=1, le=1000)
     address: str = Field(min_length=5, max_length=300)
     city: str = Field(min_length=2, max_length=100)
+    zone: str | None = Field(default=None, min_length=1, max_length=100)
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
     window_start: AwareDatetime
     window_end: AwareDatetime
 
@@ -58,10 +61,24 @@ class OrderInput(BaseModel):
             )
         return self
 
+    @model_validator(mode="after")
+    def validate_location(self):
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError(
+                "La latitude et la longitude doivent être fournies ensemble."
+            )
+        return self
+
 
 def require_client(user=Depends(current_user)):
     if user["role"] != "client":
         raise HTTPException(status_code=403, detail="Accès client requis")
+    return user
+
+
+def require_operator(user=Depends(current_user)):
+    if user["role"] not in {"responsable", "chauffeur"}:
+        raise HTTPException(status_code=403, detail="Accès opérateur requis")
     return user
 
 
@@ -160,6 +177,9 @@ def list_my_orders(
                 "quantity": 1,
                 "address": 1,
                 "city": 1,
+                "zone": 1,
+                "latitude": 1,
+                "longitude": 1,
                 "window_start": 1,
                 "window_end": 1,
                 "status": 1,
@@ -265,7 +285,7 @@ def load_order(
     order_id: str,
     request: Request,
     response: Response,
-    responsable=Depends(require_responsable),
+    operator=Depends(require_operator),
 ):
     database = request.app.state.database
     response.headers["Cache-Control"] = "no-store"
@@ -274,6 +294,8 @@ def load_order(
         order = database.orders.find_one({"_id": order_id}, session=session)
         if order is None:
             raise HTTPException(status_code=404, detail="Commande introuvable")
+        if operator["role"] == "chauffeur" and order.get("driver_id") != operator["_id"]:
+            raise HTTPException(status_code=403, detail="Mission non attribuée")
         if order["status"] in {"loaded", "in_transit", "delivered"}:
             return {"id": order_id, "status": order["status"]}
         if order["status"] != "stock_reserved":
@@ -309,7 +331,7 @@ def load_order(
                 "$set": {
                     "status": "loaded",
                     "loaded_at": datetime.now(timezone.utc),
-                    "updated_by": responsable["_id"],
+                    "updated_by": operator["_id"],
                 }
             },
             session=session,
@@ -334,7 +356,7 @@ def depart_order(
     order_id: str,
     request: Request,
     response: Response,
-    responsable=Depends(require_responsable),
+    operator=Depends(require_operator),
 ):
     return _transition_order(
         request.app.state.database,
@@ -343,7 +365,7 @@ def depart_order(
         "in_transit",
         "departed_at",
         response,
-        responsable,
+        operator,
     )
 
 
@@ -355,7 +377,7 @@ def deliver_order(
     order_id: str,
     request: Request,
     response: Response,
-    responsable=Depends(require_responsable),
+    operator=Depends(require_operator),
 ):
     return _transition_order(
         request.app.state.database,
@@ -364,7 +386,7 @@ def deliver_order(
         "delivered",
         "delivered_at",
         response,
-        responsable,
+        operator,
     )
 
 
@@ -375,7 +397,7 @@ def _transition_order(
     next_status: str,
     timestamp_field: str,
     response: Response,
-    responsable,
+    operator,
 ):
     response.headers["Cache-Control"] = "no-store"
 
@@ -383,6 +405,8 @@ def _transition_order(
         order = database.orders.find_one({"_id": order_id}, session=session)
         if order is None:
             raise HTTPException(status_code=404, detail="Commande introuvable")
+        if operator["role"] == "chauffeur" and order.get("driver_id") != operator["_id"]:
+            raise HTTPException(status_code=403, detail="Mission non attribuée")
         if order["status"] == next_status:
             return {"id": order_id, "status": next_status}
         if order["status"] in {"in_transit", "delivered"} and next_status == "loaded":
@@ -399,7 +423,7 @@ def _transition_order(
                 "$set": {
                     "status": next_status,
                     timestamp_field: datetime.now(timezone.utc),
-                    "updated_by": responsable["_id"],
+                    "updated_by": operator["_id"],
                 }
             },
             session=session,

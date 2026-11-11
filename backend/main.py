@@ -7,6 +7,7 @@ from backend.catalog import router as catalog_router
 from backend.auth import router as auth_router
 from backend.database import Settings, create_mongo_client
 from backend.orders import router as orders_router
+from backend.fleet import router as fleet_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -54,6 +55,7 @@ app.include_router(auth_router)
 app.include_router(dashboard_router)
 app.include_router(catalog_router)
 app.include_router(orders_router)
+app.include_router(fleet_router)
 
 @app.get("/health")
 def health():
