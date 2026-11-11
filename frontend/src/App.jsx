@@ -3,6 +3,7 @@ import "./App.css";
 import ClientSpace from "./ClientSpace.jsx";
 import OrdersPanel from "./OrdersPanel.jsx";
 import DriverSpace from "./DriverSpace.jsx";
+import MapPanel from "./MapPanel.jsx";
 
 async function api(path, options = {}) {
   const response = await fetch(`/api${path}`, { credentials: "same-origin", ...options });
@@ -23,6 +24,8 @@ export default function App() {
   const [summary, setSummary] = useState(null);
   const [depots, setDepots] = useState([]);
   const [stocks, setStocks] = useState([]);
+  const [vehicles, setVehicles] = useState([]);
+  const [orders, setOrders] = useState([]);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -33,8 +36,8 @@ export default function App() {
   const [initializing, setInitializing] = useState(true);
 
   async function loadDashboard() {
-    const [summaryData, depotsData, stocksData] = await Promise.all([api("/dashboard/summary"), api("/dashboard/depots"), api("/dashboard/stocks")]);
-    setSummary(summaryData); setDepots(depotsData.items); setStocks(stocksData.items);
+    const [summaryData, depotsData, stocksData, vehiclesData, ordersData] = await Promise.all([api("/dashboard/summary"), api("/dashboard/depots"), api("/dashboard/stocks"), api("/fleet/vehicles"), api("/dashboard/orders")]);
+    setSummary(summaryData); setDepots(depotsData.items); setStocks(stocksData.items); setVehicles(vehiclesData.items); setOrders(ordersData.items);
   }
 
   useEffect(() => {
@@ -76,7 +79,7 @@ export default function App() {
     setError(""); setBusy(true);
     try {
       await api("/auth/logout", { method: "POST", headers: { "X-RouteWise-Request": "1" } });
-      setUser(null); setSummary(null); setDepots([]); setStocks([]); setPassword("");
+      setUser(null); setSummary(null); setDepots([]); setStocks([]); setVehicles([]); setOrders([]); setPassword("");
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -110,6 +113,8 @@ export default function App() {
       {isManager && <><section id="overview" className="hero-strip"><div><span className="pill pill-blue">Pilotage en temps réel</span><h2>Une vue claire de votre réseau logistique.</h2><p className="muted">Suivez les ressources disponibles et les commandes à traiter depuis un même espace.</p></div><button onClick={refreshDashboard} disabled={busy}>{busy ? "Actualisation…" : "Actualiser les données"}</button></section>
         {summary && <section className="cards" aria-label="Indicateurs clés"><article className="card"><span className="kpi-label">Dépôts actifs</span><strong>{summary.depots}</strong><small>sites opérationnels</small></article><article className="card"><span className="kpi-label">Véhicules disponibles</span><strong>{summary.vehicles.available}<small> / {summary.vehicles.total}</small></strong><small>flotte totale</small></article><article className="card"><span className="kpi-label">Stock disponible</span><strong>{summary.stock.available}</strong><small>unités prêtes à réserver</small></article><article className="card"><span className="kpi-label">Commandes actives</span><strong>{summary.orders}</strong><small>dans le réseau</small></article></section>}
         <section id="network" className="content-grid"><section className="panel"><div className="section-heading"><div><p className="eyebrow">RÉSEAU</p><h2>Dépôts opérationnels</h2></div><span className="count-badge">{depots.length} sites</span></div><div className="table-wrapper"><table><thead><tr><th>Site</th><th>Ville</th><th>État</th></tr></thead><tbody>{depots.map((depot) => <tr key={depot.code}><td><strong>{depot.name}</strong><small className="table-subtitle">{depot.code}</small></td><td>{depot.city}</td><td><span className={`status-badge ${depot.active ? "status-success" : "status-neutral"}`}>{depot.active ? "Actif" : "Inactif"}</span></td></tr>)}</tbody></table></div></section><section className="panel"><div className="section-heading"><div><p className="eyebrow">INVENTAIRE</p><h2>Stocks disponibles</h2></div></div><div className="table-wrapper"><table><thead><tr><th>Dépôt</th><th>Produit</th><th>Disponible</th></tr></thead><tbody>{stocks.map((stock) => <tr key={`${stock.depot_code}-${stock.product_code}`}><td>{stock.depot_code}</td><td>{stock.product_code}</td><td><strong>{stock.available_quantity}</strong><small className="table-subtitle">{stock.reserved_quantity} réservé(s)</small></td></tr>)}{stocks.length === 0 && <tr><td colSpan={3}>Aucun stock enregistré.</td></tr>}</tbody></table></div></section></section>
+        <section className="operations-grid"><MapPanel depots={depots} /><section className="panel"><div className="section-heading"><div><p className="eyebrow">FLOTTE</p><h2>Véhicules et affectations</h2></div><span className="count-badge">{vehicles.length} véhicule(s)</span></div><div className="table-wrapper"><table><thead><tr><th>Véhicule</th><th>Dépôt</th><th>Capacité</th><th>État</th></tr></thead><tbody>{vehicles.map((vehicle) => <tr key={vehicle.code}><td><strong>{vehicle.code}</strong><small className="table-subtitle">{vehicle.driver_id ? "Chauffeur affecté" : "Sans chauffeur"}</small></td><td>{vehicle.depot_code}</td><td>{vehicle.capacity}</td><td><span className={`status-badge ${vehicle.status === "available" ? "status-success" : vehicle.status === "unavailable" ? "status-danger" : "status-info"}`}>{vehicle.status === "available" ? "Disponible" : vehicle.status === "unavailable" ? "Indisponible" : "Affecté"}</span></td></tr>)}{vehicles.length === 0 && <tr><td colSpan={4}>Aucun véhicule retourné.</td></tr>}</tbody></table></div></section></section>
+        <section className="panel incidents-panel"><div className="section-heading"><div><p className="eyebrow">SUIVI DES INCIDENTS</p><h2>Incidents à traiter</h2></div><span className={`status-badge ${orders.some((order) => order.status === "incident") ? "status-danger" : "status-success"}`}>{orders.filter((order) => order.status === "incident").length} ouvert(s)</span></div>{orders.some((order) => order.status === "incident") ? <div className="incident-list">{orders.filter((order) => order.status === "incident").map((order) => <div className="incident-row" key={order.id}><span className="incident-marker" /><div><strong>{order.city} · {order.product_code}</strong><p className="muted">{order.address}</p></div><span className="status-badge status-danger">Panne signalée</span></div>)}</div> : <p className="empty-state">Aucun incident ouvert dans les commandes retournées.</p>}</section>
         <OrdersPanel /><section id="analysis" className="panel info-panel"><div><p className="eyebrow">ANALYSE IA</p><h2>Des estimations pour mieux décider.</h2><p className="muted">Les durées de trajet et la matrice cartographique sont simulées pour la démonstration. Elles ne remplacent pas une mesure GPS ou une intégration OSRM.</p></div><span className="pill pill-amber">Données simulées</span></section>
       </>}
     </main>
