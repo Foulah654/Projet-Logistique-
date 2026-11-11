@@ -204,6 +204,22 @@ td {
   margin-top: 16px;
   border-radius: 8px;
 }
+
+.driver-space {
+  overflow-x: auto;
+}
+
+.driver-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 190px;
+}
+
+.driver-actions .secondary-button {
+  width: auto;
+  margin-top: 0;
+}
 .order-fields {
   display: grid;
   gap: 12px;

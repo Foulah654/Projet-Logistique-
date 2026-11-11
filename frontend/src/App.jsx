@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import "./App.css";
 import ClientSpace from "./ClientSpace.jsx";
 import OrdersPanel from "./OrdersPanel.jsx";
+import DriverSpace from "./DriverSpace.jsx";
 
 async function api(path, options = {}) {
   const response = await fetch(`/api${path}`, {
@@ -266,8 +267,10 @@ export default function App() {
             {registerMode ? "J’ai déjà un compte" : "Créer un compte client"}
           </button>
         </section>
-) : user.role === "client" ? (
+        ) : user.role === "client" ? (
   <ClientSpace user={user} />
+        ) : user.role === "chauffeur" ? (
+          <DriverSpace user={user} />
 ) : user.role !== "responsable" ? (
           <section className="panel">
          <h2>Accès responsable requis</h2>

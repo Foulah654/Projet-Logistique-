@@ -223,3 +223,12 @@ replanification après incident ne sont pas encore implémentés.
 
 Ces mÃ©triques sont uniquement celles de cette simulation locale et ne sont pas
 une validation de modÃ¨le sur les villes du Maroc.
+Interface web chauffeur ajoutee dans `frontend/src/DriverSpace.jsx` : missions
+filtrees par session, actions charger/demarrer/livrer et signalement de panne.
+Controle final de livraison : headers `X-Content-Type-Options`, `X-Frame-Options`,
+`Referrer-Policy`, `Permissions-Policy` et CSP verifies sur une instance FastAPI
+fraiche. `pip-audit` et `npm audit --omit=dev` ne signalent aucune vulnerabilite.
+Audit frontend complet : 4 alertes moderees dans ESLint/minimatch de
+developpement. La correction npm proposee impose `npm audit fix --force` et une
+version majeure ESLint ; elle n’a pas ete appliquee. L’audit runtime sans dev
+dependances reste a 0.
