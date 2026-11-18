@@ -41,12 +41,16 @@ Le responsable initial est cree separement, a la demande, avec :
 
 ## Scenario reproductible
 
+La [recette detaillee](docs/RECETTE.md) fournit les commandes PowerShell de la
+base de test et le parcours commande → trajet → GPS/simulation → retard →
+replanification → panne → secours → livraison.
+
 1. Dans l'interface, inscrire un client, se connecter et creer une commande
    Casablanca avec zone, coordonnees et creneau futur.
 2. Dans une session responsable, affecter la commande au depot, provisionner
    un chauffeur et un vehicule, puis attribuer la commande.
 3. Utiliser `POST /routes/plan` avec `vehicle_codes` pour proposer une tournee
-   multi-vehicules. Chaque vehicule respecte son depot, sa zone, sa capacite
+   multi-vehicules (ou l'interface Planification). Chaque vehicule respecte son depot, sa zone, sa capacite
    et les fenetres horaires. Les commandes non servies contiennent un motif.
 4. Publier le plan avec `POST /routes/{plan_id}/publish`. La publication est
    transactionnelle et repetable.
@@ -109,8 +113,117 @@ public n'est prevu.
 
 ## Limites
 
-Les matrices, durees et observations IA sont simulees et ne proviennent pas
-d'OSRM ou de GPS reel. Les metriques ne representent pas toutes les villes du
+Les observations IA restent synthetiques. Le routage utilise OSRM si configure,
+sinon un repli geodesique explicitement marque simulation. Les metriques ne representent pas toutes les villes du
 Maroc. La limitation API est locale au processus. Le solveur multi-vehicules
 reste une affectation heuristique avant OR-Tools, avec une matrice locale ; une
 optimisation globale multi-depots plus riche reste possible.
+
+## Routage routier et configuration
+
+Ajouter dans le `.env` local (sans changer les secrets Mongo existants) :
+
+```dotenv
+OSRM_BASE_URL=http://127.0.0.1:5000
+OSRM_TIMEOUT_SECONDS=5
+OSRM_CACHE_SECONDS=300
+ROUTING_ALLOW_SIMULATION=true
+COOKIE_SECURE=false
+ROUTEWISE_ALLOWED_ORIGINS=http://localhost:5173
+TRACKING_TTL_SECONDS=120
+TRACKING_MIN_INTERVAL_SECONDS=10
+TRACKING_POLL_INTERVAL_SECONDS=15
+TRACKING_SIMULATION_TTL_SECONDS=1800
+TRACKING_REPLAN_LATE_MINUTES=10
+```
+
+Laisser `OSRM_BASE_URL` vide pour une demonstration **simulation**. Aucun
+serveur public n'est choisi automatiquement, aucun abonnement n'est cree.
+Utiliser son instance OSRM avec des donnees OpenStreetMap adaptees a la region,
+ou un fournisseur explicitement choisi selon ses conditions, quotas et garanties.
+Le serveur de demonstration public OSRM n'offre aucune garantie de disponibilite
+et ne doit pas devenir une dependance de production. Consulter
+[OSRM](https://project-osrm.org/docs/v5.24.0/api/), sa licence BSD-2-Clause et
+[OpenStreetMap](https://www.openstreetmap.org/copyright) (attribution/ODbL).
+Les tuiles OSM ont aussi une [politique d'usage](https://operations.osmfoundation.org/policies/tiles/).
+
+Le profil est `driving` (voiture, pas contraintes poids lourd). Le backend
+appelle Table pour les metres/minutes et Route pour la geometrie GeoJSON,
+depart/arrets/retour inclus. OSRM attend longitude,latitude ; Leaflet affiche
+latitude,longitude. Cache en memoire limite a 128 reponses, TTL configurable,
+100 points maximum pour OSRM Table et reponses bornees a 8 Mo. Un timeout,
+une matrice incomplete ou un trajet inaccessible produit une erreur explicite
+ou un repli marque simulation selon `ROUTING_ALLOW_SIMULATION`.
+Pour refuser tout calcul simule, mettre cette option a `false`.
+
+`duration_policy=road|median|p90` choisit la reference routiere ou les predictions
+IA synthetiques dans les contraintes OR-Tools. Les predictions utilisent
+l'origine du segment, sa destination, sa distance et son heure de depart au Maroc.
+Pour l'IA, les heures sont stabilisees par iterations bornees ; sinon le plan
+est refuse. Le creneau borne la **fin du service** (10 minutes par arret),
+attente et retour au depot inclus. Aucun de ces modes ne fournit du trafic reel.
+La capacite est la somme `quantity * product.capacity_units`. Les affectations
+chauffeur/vehicule/depot/zone sont conservees ; elles ne sont pas devinees.
+Un plan ordinaire expire apres 15 minutes ; une replanification apres 2 minutes.
+
+## Telephone et geolocalisation
+
+Le partage est volontaire et limite a une mission active. Les positions sont
+validees, datees, limitees en frequence et supprimees rapidement. Une position
+absente ou perimee n'est jamais remplacee par l'adresse de livraison.
+La simulation est identifiee separement de la mesure GPS. Un navigateur mobile
+peut suspendre l'application en arriere-plan : cette application web n'offre
+pas de suivi permanent lorsque l'ecran est verrouille.
+La derniere position GPS est remplacee a chaque mesure, sans historique de
+trajet. Son expiration est appliquee a la lecture meme avant le passage du
+nettoyeur TTL MongoDB. Conservation GPS configurable entre 15 et 900 secondes,
+et superieure aux intervalles de publication/polling ; simulation distincte
+entre 30 et 3600 secondes. Redemarrer le backend apres modification.
+La precision > 200 m suspend les ETA et la replanification ; les mesures
+jusqu'a 1000 m peuvent etre affichees avec leur precision indiquee.
+
+Pour un telephone du meme Wi-Fi, utiliser un certificat local dont l'autorite
+est approuvee par le telephone et dont les SAN couvrent le nom/IP du PC.
+HTTP sur `192.168.x.x` ne suffit generalement pas pour `navigator.geolocation`.
+Ne pas accepter simplement un certificat non fiable en esperant debloquer le GPS.
+Avec des certificats deja crees, dans PowerShell :
+
+```powershell
+# Backend : reste accessible uniquement sur le PC.
+& .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+```
+
+```powershell
+# Exemple : remplacer l'adresse et les chemins par ceux du PC/certificat.
+# Ajouter aussi cette origine exacte a ROUTEWISE_ALLOWED_ORIGINS dans .env,
+# et COOKIE_SECURE=true, puis redemarrer le backend.
+$env:ROUTEWISE_TLS_CERT = 'C:\certificats\routewise.pem'
+$env:ROUTEWISE_TLS_KEY = 'C:\certificats\routewise-key.pem'
+Set-Location frontend
+npm run dev -- --host 0.0.0.0
+```
+
+Ouvrir `https://ADRESSE_DU_PC:5173` sur le telephone. Autoriser uniquement le
+port 5173 sur le profil reseau prive du pare-feu si necessaire. Le proxy Vite
+transmet `/api` au backend local ; aucune ouverture CORS globale, de port Mongo
+ou de backend sur le reseau n'est necessaire. Mongo conserve son binding
+`127.0.0.1:27018`. `Permissions-Policy` autorise maintenant `geolocation=(self)`.
+Ne jamais commiter la cle TLS. Pour revenir au mode local HTTP, retirer les
+variables TLS et remettre `COOKIE_SECURE=false`. Le serveur Vite sert ici
+uniquement a une recette sur reseau prive, sans publication Internet.
+
+## Verification sans toucher aux donnees de demonstration
+
+Les tests unitaires n'utilisent pas Mongo. Les tests d'integration optionnels
+creent une base unique `routewise_test_*` et la conservent pour inspection :
+
+```powershell
+$env:ROUTEWISE_INTEGRATION = '1'
+& .\.venv\Scripts\python.exe -m pytest -v -s tests/test_integration_workflow.py
+Remove-Item Env:ROUTEWISE_INTEGRATION
+```
+
+Ils lisent les identifiants locaux cote serveur, sans les afficher. Aucun reset,
+drop de base ou changement des comptes de demonstration n'est effectue.
+Le bilan des controles executes pour cette livraison est dans
+[AVANCEMENT](docs/AVANCEMENT.md), avec leurs limites.

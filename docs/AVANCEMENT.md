@@ -1,5 +1,126 @@
 # RouteWise - bilan verifie
 
+## Reprise du 18 novembre 2026 : audit et integration
+
+Les sections du 11 novembre ci-dessous constituent un historique, pas une
+preuve de l'etat courant. Cette reprise a commence par `git status`, les huit
+derniers commits et une lecture des API, des interfaces et de MongoDB.
+Les changements deja presents (affectation, planification, projections et
+styles) ont ete preserves puis integres ; ils ne sont pas attribues comme
+une creation nouvelle de cette reprise.
+
+### Diagnostic observe, sans modification des donnees
+
+La base de demonstration contient trois commandes : une `stock_reserved`,
+une `cancelled`, une `delivered`. La seule reservee n'a ni chauffeur, ni
+vehicule, ni paire de coordonnees et son creneau a expire le 9 novembre.
+La commande attribuee a un chauffeur est deja livree. L'absence de commande
+eligible est donc justifiee par les donnees ; modifier des statuts aurait
+masque le probleme. Les identifiants chauffeur Mongo ObjectId sont serialises
+en chaines dans les projections ; les identifiants de commande restent ceux
+produits par l'API (empreinte par client/request_id).
+
+### Etat constate et modifications
+
+| Domaine | Avant verification | Integration actuelle |
+|---|---|---|
+| Authentification et stock | Fonctionnels dans les 15 tests existants ; projection gestion deja en cours | Sessions/roles/CSRF conserves ; reservation et transitions revues en concurrence |
+| Planification | Partielle : geometrie absente, matrice geodesique, IA affichee seulement | Adaptateur OSRM Table/Route configurable, cache/timeouts/erreurs, repli simulation visible ; choix road/median/P90 reellement dans le solveur |
+| Eligibilite | Filtre frontend silencieux, verification serveur incomplete | Motifs par commande exposes par API et UI, depot/zone/capacite cumulee/affectation/dates controles |
+| Publication | Transaction commandes seulement | Reservation transactionnelle chauffeur ET vehicule, snapshots et expiration, idempotence et conflits 409 |
+| GPS | Manquant ; Permissions-Policy bloquante | Consentement, bouton chauffeur, mesures datees/precision, API propre chauffeur en mission, limitation et TTL ; geolocation=(self) |
+| Suivi | Statuts sans localisation courante ni ETA propagee | Carte responsable, progression et fraicheur ; client limite a sa commande ; ETA attente/service et source explicite |
+| Replanification | Manquante | Proposition depuis mesure recente/heure courante, validation responsable, colis embarques preserves, aucun mouvement de stock |
+| Panne/secours | Partiels : disponibilite/capacite/position insuffisamment controlees | Couple chauffeur+vehicule, chargement total, recuperation et transfert physique, verrouillage transactionnel et notifications internes |
+| Mobile | Interface responsive existante | Debordement grille/table corrige apres mesure navigateur a 390 px |
+
+La [recette complete](RECETTE.md) et le [README](../README.md) decrivent les
+commandes PowerShell, HTTPS sur telephone, OSRM et les limites IA.
+
+### Verifications de cette reprise
+
+- Baseline executee avant correction : **15 tests reussis**, avertissements
+  SWIG/OR-Tools uniquement. Leur succes ne couvrait pas le probleme Mongo observe.
+- Tests ajoutes : adaptation OSRM (ordre lon/lat, unites, cache, erreurs et
+  trajets inaccessibles), integration des durees IA dans OR-Tools, sources des
+  segments, autorisations GPS, positions invalides/perimees, isolation des
+  simulations, fenetres impossibles et transactions ressources/secours.
+- Recette API sur replica set reel : bases uniques `routewise_test_*`, creees
+  separement et conservees ; aucun reset, suppression de volume ou ecriture
+  des comptes/commandes de demonstration.
+- Courses observees : reservation du dernier stock **200/409** ; plans
+  concurrents pour meme ressource **200/409** ; repetition de meme publication
+  **200/200** ; positions simultanees **200/429** ; deux replans concurrents
+  publies **200/409** ; double approbation et transfert **200/200**.
+- Base de premiere recette complete conservee :
+  `routewise_test_20261118_231832_3c5da94c02274661a0dc3e6f53a3c8c0`.
+- Nouvelle recette API executee ensuite : **5 reussis en 9,41 s**, base conservee
+  `routewise_test_20261118_232357_6413c101d49d44a2b34e2ba7c8d84013`.
+- Navigateur sur base test, viewport 390x844 : connexion client, creation avec
+  coordonnees/creneau futur, reservation responsable, creation/association
+  chauffeur, attribution, calcul du trajet marque simulation avec depot/arret,
+  publication, connexion chauffeur, chargement puis depart. Aucune modification
+  directe des statuts. Le debordement mesure initialement a 514 px a ete corrige.
+- Lint/build frontend et diagnostics editeur executes pendant l'integration.
+  Les resultats finaux apres stabilisation sont consignes plus bas dans ce bilan.
+
+### Limites explicites
+
+- Aucune instance OSRM regionale n'est configuree dans cet environnement : le
+  protocole et les erreurs sont verifies par reponses controlees, et la recette
+  navigateur utilise un repli **simulation**. Aucun trajet observe sur un vrai
+  fournisseur OSRM n'est revendique. Aucune dependance publique implicite/payante.
+- Pas de mesure GPS physique ni de recette sur telephone reel. Le mode mobile
+  est verifie dans un navigateur redimensionne. Certificats HTTPS et pare-feu du
+  telephone restent des prerequis locaux a appliquer selon le README.
+- OSRM n'apporte pas de trafic en direct. L'IA reste apprise sur 60 observations
+  synthetiques ; aucune garantie de couverture P90 ni de generalisation urbaine.
+- L'affectation entre vehicules reste heuristique avant optimisation OR-Tools
+  par vehicule ; elle peut manquer une solution globale multi-depots realisable.
+- Le cache routier et certaines limites d'authentification sont locaux au
+  processus. Le controle de frequence GPS est atomique dans MongoDB.
+- Application web : suivi suspendu en arriere-plan, aucun suivi permanent hors
+  mission, pas de promesse de GPS ecran verrouille. Aucune notification externe.
+
+### Resultats finaux apres stabilisation
+
+| Controle execute | Resultat |
+|---|---|
+| Compilation Python backend/tests/scripts | OK |
+| Suite Python complete avec `ROUTEWISE_INTEGRATION=1` | **157 reussis**, 4 avertissements, 7,16 s |
+| Tests Node consentement/polling/incident | **9 reussis** |
+| ESLint frontend | OK |
+| Build Vite frontend | OK (72 modules, 454,52 ko JS avant gzip) |
+| Diagnostics editeur | Aucune erreur |
+| Gitleaks sur modifications API puis frontend indexees | Aucun secret detecte |
+| Integrations seules, recette complete incluse | **6 reussies**, 8,35 s ; base conservee ci-dessous |
+| Navigateur 3 roles sur base test, 390x844 | Creation → reservation → affectation → plan → publication → chargement/depart → simulation → replan publie → panne sur scenario → secours autre chauffeur/vehicule → transfert → livraison finale ; OK |
+
+Base de recette API finale explicitement conservee :
+`routewise_test_20261118_233905_201f23cf781846f9b82534418ee37457`.
+La suite complete cree aussi une nouvelle base unique a chaque lancement.
+Les avertissements restants concernent trois classes SWIG OR-Tools et la
+deprecation Starlette TestClient/httpx, sans echec.
+
+Le navigateur client a confirme `Livree` et ses notifications de panne,
+replanification et transfert, sans exposer les autres commandes. La recette
+de retard significatif puis retour a une position simulee faisable est aussi
+executee dans le test d'integration complet. Le navigateur a permis de corriger
+le chargement initial lorsque l'onglet est masque et un attribut HTML `pattern`
+incompatible avec le mode RegExp `v` des navigateurs recents.
+
+La permission GPS ne peut pas etre accordee par l'automatisation du navigateur
+integre (`Browser.grantPermissions` indisponible). Le consentement et les
+callbacks sont verifies par tests JavaScript ; aucune acquisition GPS physique
+ou autorisation reelle du telephone n'est revendiquee. Aucun nouveau scan de
+dependances npm/pip n'est revendique pour ce jalon.
+
+Commits locaux d'integration : `30f37c8` (API/tests), `51bba80` (interfaces),
+suivis du present bilan. Les messages distinguent le travail initial
+preserve des ajouts de cette reprise. Aucun push ni reecriture d'historique.
+
+## Historique du 11 novembre 2026 (non utilise comme preuve actuelle)
+
 Mise a jour : 11 novembre 2026. Ce document distingue les controles
 effectivement executes des limites restantes. Les donnees MongoDB de
 demonstration et les volumes Docker ont ete conserves.
@@ -144,6 +265,7 @@ demonstration et les volumes Docker ont ete conserves.
   le modele est indisponible.
 
 ## Tests executes
+
 
 Commandes executees dans `.venv` :
 
