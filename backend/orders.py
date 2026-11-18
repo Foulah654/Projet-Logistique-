@@ -5,6 +5,7 @@ from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
 from backend.auth import require_responsable
+from backend.fleet import cargo_capacity, lock_resources, release_completed_resources
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import (
     AwareDatetime,
@@ -267,6 +268,7 @@ def cancel_order(
                 status_code=409,
                 detail="La commande a changé. Actualise les données.",
             )
+        release_completed_resources(database, order, session)
         return {"id": order_id, "status": "cancelled"}
 
     with database.client.start_session() as session:
@@ -303,6 +305,18 @@ def load_order(
                 status_code=409,
                 detail="Seule une commande réservée peut être chargée.",
             )
+
+        vehicle = database.vehicles.find_one({"code": order.get("vehicle_code"),
+            "driver_id": order.get("driver_id"), "depot_code": order.get("depot_code")}, session=session)
+        if vehicle is None or order.get("driver_id") is None:
+            raise HTTPException(status_code=409, detail="Vehicule et chauffeur requis avant chargement")
+        lock_resources(database, vehicle, session)
+        if vehicle.get("zones") and order.get("zone") not in vehicle["zones"]:
+            raise HTTPException(status_code=409, detail="Zone incompatible avec le vehicule")
+        cargo = list(database.orders.find({"vehicle_code": vehicle["code"],
+            "status": {"$in": ["loaded", "in_transit", "incident"]}}, session=session))
+        if cargo_capacity(database, cargo + [order], session) > vehicle["capacity"]:
+            raise HTTPException(status_code=409, detail="Capacite de chargement insuffisante")
 
         moved = database.stocks.update_one(
             {
@@ -417,6 +431,12 @@ def _transition_order(
                 detail=f"Transition interdite depuis le statut {order['status']}.",
             )
 
+        vehicle = database.vehicles.find_one({"code": order.get("vehicle_code"),
+            "driver_id": order.get("driver_id")}, session=session)
+        if vehicle is None or order.get("driver_id") is None:
+            raise HTTPException(status_code=409, detail="Ressources de mission introuvables")
+        lock_resources(database, vehicle, session, rescue_id=order.get("rescue_id"))
+
         updated = database.orders.update_one(
             {"_id": order_id, "status": expected_status},
             {
@@ -430,6 +450,8 @@ def _transition_order(
         )
         if updated.modified_count != 1:
             raise HTTPException(status_code=409, detail="La commande a changé.")
+        if next_status == "delivered":
+            release_completed_resources(database, order, session)
         return {"id": order_id, "status": next_status}
 
     with database.client.start_session() as session:
@@ -521,7 +543,9 @@ def assign_order(
             vehicle = database.vehicles.find_one(
                 {
                     "depot_code": depot["code"],
-                    "status": "available",
+                    "status": {"$in": ["available", "assigned"]},
+                    "active_route_id": {"$exists": False},
+                    "rescue_id": {"$exists": False},
                     "capacity": {"$gte": required_capacity},
                 },
                 session=session,

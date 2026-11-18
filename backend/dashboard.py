@@ -114,6 +114,13 @@ def list_orders(request: Request, response: Response):
                 "window_end": 1,
                 "status": 1,
                 "depot_code": 1,
+                "driver_id": 1,
+                "vehicle_code": 1,
+                "route_id": 1,
+                "incident_id": 1,
+                "zone": 1,
+                "latitude": 1,
+                "longitude": 1,
             },
         )
         .sort([("created_at", -1), ("_id", -1)])
@@ -121,6 +128,9 @@ def list_orders(request: Request, response: Response):
     )
 
     for order in orders:
-        order["id"] = order.pop("_id")
+        order["id"] = str(order.pop("_id"))
+
+        if order.get("driver_id") is not None:
+            order["driver_id"] = str(order["driver_id"])
 
     return {"items": orders}

@@ -1,5 +1,6 @@
 import csv
 import math
+from functools import lru_cache
 from datetime import datetime
 from pathlib import Path
 from statistics import median
@@ -108,12 +109,18 @@ def _strategy_metrics(actual, median_values, p90_values, distances) -> dict:
     }
 
 
+@lru_cache(maxsize=4)
+def _cached_models(mtime):
+    train, validation, _ = _split(load_history())
+    return _train_models(train, validation, train)
+
+
 def estimate_duration(payload: TravelInput, history: list[dict] | None = None) -> dict:
     records = history if history is not None else load_history()
     train, validation, _ = _split(records)
     source = "simulated_trained_gradient_boosting"
     if len(train) >= 4:
-        model, p90_model, correction = _train_models(train, validation, train)
+        model, p90_model, correction = _cached_models(DATASET_PATH.stat().st_mtime_ns) if history is None else _train_models(train, validation, train)
         features = [[payload.distance_km, payload.departure_hour, int(7 <= payload.departure_hour <= 9 or 16 <= payload.departure_hour <= 19), _route_code(payload.origin_city, payload.destination_city)]]
         median_minutes = float(model.predict(features)[0])
         high_minutes = float(p90_model.predict(features)[0]) + correction

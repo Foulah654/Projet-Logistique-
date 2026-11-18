@@ -1,5 +1,8 @@
 import hashlib
 import secrets
+import os
+from pathlib import Path
+from dotenv import load_dotenv
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from threading import Lock
@@ -17,13 +20,15 @@ COOKIE_NAME = "routewise_session"
 SESSION_DURATION = timedelta(hours=2)
 
 # Configuration locale. Secure devra être activé pour un déploiement HTTPS.
-COOKIE_SECURE = False
+load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "false").lower() == "true"
 
 ALLOWED_ORIGINS = {
     "http://127.0.0.1:8000",
     "http://localhost:8000",
     "http://127.0.0.1:5173",
 }
+ALLOWED_ORIGINS.update(origin.strip() for origin in os.getenv("ROUTEWISE_ALLOWED_ORIGINS", "").split(",") if origin.strip() and origin.strip() != "*")
 
 DUMMY_HASH = hash_password(secrets.token_urlsafe(32))
 

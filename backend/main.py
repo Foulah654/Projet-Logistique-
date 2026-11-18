@@ -10,6 +10,8 @@ from backend.orders import router as orders_router
 from backend.fleet import router as fleet_router
 from backend.routing import router as routing_router
 from backend.prediction import router as prediction_router
+from backend.tracking import router as tracking_router, ensure_tracking_indexes
+from backend.notifications import router as notifications_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -27,6 +29,7 @@ async def lifespan(app: FastAPI):
             ) from None
 
         app.state.database = database
+        await run_in_threadpool(ensure_tracking_indexes, database)
 
         await run_in_threadpool(
             database.sessions.create_index,
@@ -60,7 +63,7 @@ async def security_headers(request: Request, call_next):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    response.headers.setdefault("Permissions-Policy", "geolocation=()")
+    response.headers.setdefault("Permissions-Policy", "geolocation=(self)")
     response.headers.setdefault(
         "Content-Security-Policy",
         "default-src 'self'; "
@@ -78,6 +81,8 @@ app.include_router(orders_router)
 app.include_router(fleet_router)
 app.include_router(routing_router)
 app.include_router(prediction_router)
+app.include_router(tracking_router)
+app.include_router(notifications_router)
 
 @app.get("/health")
 def health():
