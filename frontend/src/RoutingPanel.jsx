@@ -274,6 +274,21 @@ async function handleCalculate(event) {
             {plan.routes?.length ?? plan.route_ids?.length ?? 0} tournée(s) proposée(s).
           </p>
 
+          {plan.routes?.length > 0 && <ul className="route-calculation-summary">
+            {plan.routes.map((route, index) => (
+              <li key={route.id ?? route._id ?? index}>
+                <strong>{route.vehicle_code || `Tournée ${index + 1}`}</strong>
+                {" · "}{Number.isFinite(route.distance_meters)
+                  ? `${new Intl.NumberFormat("fr-MA", { maximumFractionDigits: 1 }).format(route.distance_meters / 1000)} km`
+                  : "distance indisponible"}
+                {" · "}{Number.isFinite(route.solver_duration_minutes)
+                  ? `${route.solver_duration_minutes} min (${route.duration_policy || "routier"})`
+                  : "durée indisponible"}
+                {" · "}{route.routing_source || "source inconnue"}
+              </li>
+            ))}
+          </ul>}
+
           <RouteMap routes={plan.routes ?? []} orders={orders} />
 
           <ol>

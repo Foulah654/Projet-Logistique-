@@ -56,18 +56,21 @@ Ne pas reutiliser ces identifiants sur une base contenant de vraies donnees.
    d'ajout chauffeur ; ne pas les liberer artificiellement dans Mongo.
 3. Affecter les deux commandes au chauffeur, choisir le vehicule en planification,
    verifier les motifs detailles des commandes exclues, calculer puis publier.
-   Avec OSRM configure, le trait suit les routes. Sans fournisseur, la carte et
-   les donnees portent explicitement « simulation ». Le depot, les arrets
-   numerotes et le retour sont visibles. Repeter publication ne double rien.
+   Le resultat doit afficher la distance, la duree calculee selon la politique
+   choisie et la provenance. Avec OSRM configure, le trait suit les routes.
+   Sans fournisseur, la carte et les donnees portent explicitement « simulation ».
+   Le depot, les arrets numerotes et le retour sont visibles. Repeter publication
+   ne double rien.
 4. Chauffeur : charger puis demarrer chaque mission. Verifier l'ordre du plan
    et la carte. Cliquer « Activer ma localisation » pour donner son consentement.
    Autoriser/refuser le navigateur : precision, heure, erreurs et arret du
    partage doivent etre lisibles. Pour le telephone, suivre la procedure HTTPS
    du [README](../README.md#telephone-et-geolocalisation).
-5. Responsable : verifier position recente et progression. Client : verifier
-   uniquement sa commande, sans autres arrets ni geometrie de la tournee complete.
-   Sans mesure, aucune fausse position reelle n'est affichee. Arreter le partage
-   et verifier la disparition/expiration de la position.
+5. Responsable : verifier position recente et progression. Chauffeur : verifier
+   sa position et le trace de sa tournee. Client : verifier la destination et la
+   position partagee sur la carte, sans autres arrets ni geometrie de la tournee.
+   Sans mesure, aucune fausse position GPS n'est affichee. Arreter le partage et
+   verifier la disparition/expiration de la position.
 
 ## Simulation, retard et replanification
 

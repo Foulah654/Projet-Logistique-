@@ -88,6 +88,7 @@ def test_selected_ai_durations_enter_solver_and_use_segment_origins():
     assert all(row[i] == 0 for i,row in enumerate(solve.call_args.args[2]))
     assert solve.call_args.args[2][1][2] == 23
     assert all(s["solver_travel_minutes"] == 23 for s in route["stops"])
+    assert route["solver_duration_minutes"] == 69
     second = route["stops"][1]
     first = route["stops"][0]
     first_city = next(o["city"] for o in orders if o["_id"] == first["order_id"])

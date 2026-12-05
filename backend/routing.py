@@ -229,6 +229,7 @@ def _make_route(database, vehicle: dict, orders: list[dict], plan_id: str, respo
         road_route = road_service.route(path)
     except RoutingUnavailable as error:
         raise HTTPException(status_code=503, detail=str(error)) from None
+    route_nodes = [0] + [orders.index(order) + 1 for order in ordered] + [end_node or 0]
     route = {
         "_id": route_id,
         "plan_id": plan_id,
@@ -236,7 +237,8 @@ def _make_route(database, vehicle: dict, orders: list[dict], plan_id: str, respo
         "depot_code": vehicle["depot_code"],
         "order_ids": [order["_id"] for order in ordered],
         "stops": stops,
-        "distance_meters": sum(distances[a][b] for a, b in zip([0] + [orders.index(order) + 1 for order in ordered], [orders.index(order) + 1 for order in ordered] + [end_node or 0])),
+        "distance_meters": sum(distances[a][b] for a, b in zip(route_nodes, route_nodes[1:])),
+        "solver_duration_minutes": sum(durations[a][b] for a, b in zip(route_nodes, route_nodes[1:])),
         "matrix_version": "osrm-driving-v1" if source == "osrm" else MATRIX_VERSION,
         "matrix_provenance": "OSRM driving; sans trafic en direct" if source == "osrm" else "simulation geodesique locale; pas une duree OSRM observee",
         "routing_source": source if road_route["source"] == source else "mixed_simulation",

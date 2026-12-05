@@ -1,5 +1,17 @@
 # RouteWise - bilan verifie
 
+## Mise a jour du 24 novembre 2026
+
+- Le resultat d'une tournee expose maintenant la duree totale des segments
+  utilisee par le solveur (routiere, mediane ou P90) en plus de la distance et
+  de la provenance du trace ; la recette couvre ce calcul.
+- Le suivi d'une mission affiche une carte avec destination et position fraiche.
+  Le chauffeur voit egalement la geometrie de sa tournee ; le client ne voit que
+  sa destination et la position partagee, jamais les autres arrets.
+- Verification locale : suite Python `151 passed, 6 skipped`, tests navigateur
+  Node `6 passed`, ESLint et build Vite reussis. Les tests d'integration Mongo
+  restent opt-in et n'ont pas ete relances.
+
 ## Reprise du 18 novembre 2026 : audit et integration
 
 Les sections du 11 novembre ci-dessous constituent un historique, pas une

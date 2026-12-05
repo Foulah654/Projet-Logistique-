@@ -1,0 +1,703 @@
+ROUTEWISE - INVENTAIRE COMPLET DES REALISATIONS
+Date du bilan : 26 novembre 2026
+
+1. PRESENTATION DU PROJET
+
+RouteWise est une application locale de coordination logistique realisee pour le
+PFA IA & Data de l'EMSI.
+
+L'application couvre les depots, les stocks, les produits, les vehicules,
+les chauffeurs, les commandes, les tournees, le suivi GPS, la replanification,
+les pannes, les secours et la livraison.
+
+Le projet est compose de :
+- un backend FastAPI en Python ;
+- une interface React/Vite ;
+- MongoDB dans Docker Compose ;
+- Leaflet pour les cartes ;
+- OR-Tools pour les contraintes de tournees ;
+- un modele IA synthetique pour estimer les durees de trajet ;
+- des tests Python, Node, navigateur et recettes API.
+
+
+2. ARCHITECTURE TECHNIQUE
+
+Backend :
+- Python 3.11 ;
+- FastAPI ;
+- Motor/PyMongo pour MongoDB ;
+- OR-Tools ;
+- pandas, numpy et scikit-learn ;
+- Argon2id pour les mots de passe ;
+- sessions HttpOnly stockees par empreinte ;
+- replica set MongoDB rs0.
+
+Frontend :
+- React 19 ;
+- Vite ;
+- React-Leaflet ;
+- Leaflet ;
+- ESLint.
+
+Infrastructure :
+- Docker Desktop ;
+- Docker Compose ;
+- MongoDB 8.0 ;
+- MongoDB accessible uniquement sur 127.0.0.1:27018 ;
+- volume Docker pour conserver les donnees ;
+- proxy Vite /api vers FastAPI.
+
+
+3. DEMARRAGE ET ENVIRONNEMENT REALISES
+
+- Environnement virtuel Python .venv sous Windows ;
+- commandes PowerShell documentees ;
+- Docker Compose configure ;
+- script de creation de la base initiale ;
+- creation separee du compte responsable ;
+- script de seed ;
+- serveur FastAPI sur 127.0.0.1:8000 ;
+- interface Vite sur 127.0.0.1:5173 ;
+- workspace de recette test sur 127.0.0.1:8001 ;
+- serveur navigateur de recette sur le port 5174 ;
+- configuration HTTPS locale possible pour le telephone ;
+- conservation des donnees de demonstration ;
+- aucune ouverture publique, aucun deploiement Internet.
+
+
+4. AUTHENTIFICATION ET SECURITE
+
+Fonctionnalites realisees :
+- inscription client ;
+- connexion et deconnexion ;
+- role client, chauffeur et responsable ;
+- creation du responsable par commande separee ;
+- creation des chauffeurs reservee au responsable ;
+- mot de passe hache avec Argon2id ;
+- cookie de session HTTPOnly ;
+- token session stocke sous forme d'empreinte ;
+- expiration des sessions ;
+- suppression de session a la deconnexion ;
+- controle des roles sur les endpoints ;
+- origine autorisee pour les operations sensibles ;
+- entete X-RouteWise-Request requis pour les ecritures ;
+- limite locale de tentatives de connexion ;
+- limite locale d'ecritures par IP et route ;
+- en-tetes CSP, X-Content-Type-Options, X-Frame-Options ;
+- Referrer-Policy ;
+- Permissions-Policy geolocation=(self) ;
+- cookie Secure configurable pour HTTPS ;
+- secrets places dans .env et excludes des commits ;
+- aucune cle TLS committee ;
+- aucun secret trouve par Gitleaks dans les fichiers ou l'historique.
+
+Limites :
+- les rate limits sont locaux au processus ;
+- ils ne constituent pas une protection distribuee ;
+- aucun fournisseur externe d'authentification n'est utilise.
+
+
+5. GESTION DES CLIENTS ET DES COMMANDES
+
+Fonctionnalites realisees :
+- inscription et profil client ;
+- creation de commande ;
+- saisie du produit, de la quantite, de la zone, des coordonnees et du creneau ;
+- validation des coordonnees ;
+- validation des dates et des creneaux ;
+- historique limite aux commandes du client connecte ;
+- isolation d'un client par rapport aux commandes d'un autre client ;
+- annulation avant chargement ;
+- liberation transactionnelle du stock reserve ;
+- idempotence fondee sur client et request_id ;
+- refus HTTP 409 si un meme request_id reutilise un contenu different ;
+- suivi des changements de statut ;
+- transitions serveur controlees :
+  pending_assignment -> stock_reserved -> loaded ->
+  in_transit -> delivered.
+- chargement, depart et livraison repetes sont idempotents ;
+- le chargement ne deduit le stock physique qu'une seule fois.
+
+
+6. PRODUITS, DEPOTS ET STOCKS
+
+Fonctionnalites realisees :
+- catalogue de produits ;
+- consultation des depots ;
+- consultation des stocks ;
+- associations produit/depot ;
+- quantite reservee distincte du stock physique ;
+- capacite des vehicules basee sur quantity * product.capacity_units ;
+- reservation du stock lors de l'affectation ;
+- annulation liberant la reservation ;
+- chargement transformant la reservation en mouvement physique ;
+- controle des stocks sous concurrence ;
+- sauvegarde MongoDB de la base RouteWise.
+
+
+7. GESTION DE LA FLOTTES
+
+Fonctionnalites realisees :
+- creation de vehicules par le responsable ;
+- affectation d'un depot a un vehicule ;
+- capacite du vehicule ;
+- zones desservies ;
+- creation de chauffeurs par le responsable ;
+- association chauffeur/vehicule/depot ;
+- controle de compatibilite des couples chauffeur-vehicule ;
+- consultation des missions reservees au chauffeur connecte ;
+- interdiction d'acces flotte pour les clients ;
+- visualisation des vehicules disponibles ou occupes ;
+- immobilisation du vehicule apres panne ;
+- conservation des livraisons deja terminees lors d'une panne.
+
+Limites :
+- les affectations chauffeur/vehicule/depot/zone sont saisies et conservees ;
+- elles ne sont pas devinees ;
+- l'affectation initiale reste manuelle ;
+- l'affectation multi-vehicules reste heuristique avant OR-Tools.
+
+
+8. PLANIFICATION ET ROUTAGE
+
+Fonctionnalites realisees :
+- creation d'un plan de tournee ;
+- parametre vehicle_codes pour une planification multi-vehicules ;
+- verification du depot ;
+- verification de la zone ;
+- verification cumulative de la capacite ;
+- verification de l'affectation chauffeur/vehicule ;
+- verification des coordonnees ;
+- verification des creneaux ;
+- motifs detailles pour les commandes non servies ;
+- repartition des commandes compatibles entre les vehicules ;
+- route, distance, duree, provenance et geometrie exposees ;
+- depart du depot et retour au depot ;
+- publication transactionnelle ;
+- publication repetable sans doublon ;
+- refus d'un plan expire ;
+- expiration apres 15 minutes pour un plan ordinaire ;
+- expiration apres 2 minutes pour une replanification ;
+- OR-Tools avec contrainte de temps ;
+- fenetre borne sur la fin du service ;
+- 10 minutes de service ajoutees a chaque arret ;
+- attente autorisee avant l'ouverture d'une fenetre ;
+- borne de temps au depot ;
+- verification du retour au depot ;
+- refus d'une fenetre temporelle impossible ;
+- nombre de route, ordre des arrets et ETA calcules.
+
+Policies de duree disponibles :
+- road : durees routieres OSRM ;
+- median : mediane historique ;
+- p90 : prediction P90 synthetique.
+
+OSRM :
+- adaptation pour Table et Route ;
+- appels avec longitude,latitude ;
+- geometrie GeoJSON ;
+- route complete depart, arrets et retour ;
+- cache memoire limite ;
+- TTL configurable ;
+- maximum 128 reponses ;
+- maximum 100 points pour OSRM Table ;
+- timeout configurable ;
+- matrice incomplete detectee ;
+- trajet inaccessible detecte ;
+- reponse bornee pour eviter les reponses excessives ;
+- repli geodesique explicite sous la forme d'une simulation ;
+- refus possible de tout calcul simule.
+
+Limites :
+- aucune instance OSRM regionale n'est configuree par defaut ;
+- le solveur multi-depots reste une optimisation heuristique ;
+- OSRM ne fournit pas de trafic en temps reel ;
+- aucun fournisseur public n'est choisi automatiquement.
+
+
+9. IA ET EVALUATION DE LA DUREE
+
+Jeu de donnees :
+- data/simulated_travel_history.csv ;
+- 60 observations synthetiques ;
+- villes de Casablanca, Rabat, Kenitra, El Jadida et Marrakech ;
+- colonnes incluant villes origine/destination, distance, heure et duree ;
+- decoupe chronologique 36/12/12 ;
+- 36 lignes train ;
+- 12 lignes validation ;
+- 12 lignes test.
+
+Entrainement :
+- modele GradientBoostingRegressor ;
+- entrainement uniquement sur les 36 lignes train ;
+- P90 corrige par le maximum des residus de validation ;
+- meme modele et meme correction evalues sur les 12 lignes test ;
+- test jamais utilise pour regler le modele ;
+- mediane historique comme reference ;
+- P90 historique comme reference supplementaire.
+
+Evaluation realisee :
+- MAE de reference : 55,0 minutes ;
+- MAE du modele calibre : 6,56 minutes ;
+- couverture empirique P90 sur test : 0,917 ;
+- perte pinball P90 : 2,61 ;
+- distance historique interurbaine du test : 1283,0 km ;
+- correction P90 de validation : 10,93 minutes ;
+- couverture P90 de validation : 1,0.
+
+Evaluation des tournees :
+- meme solveur pour baseline et modele ;
+- memes commandes, matrices et durees realisees ;
+- 12 plans independants a un arret ;
+- fin de service = arrivee + 10 minutes ;
+- mesure de l'attente, de l'arrivee, du service et du retard ;
+- scenario local multi-arrets reproductible a quatre commandes ;
+- 1 vehicule, retour au depot ;
+- distance geodesique simulee 5,531 km ;
+- fins de service testees : 40, 52, 63 et 75 minutes.
+
+Limites IA :
+- les donnees sont synthetiques ;
+- les metriques ne couvrent pas toutes les villes du Maroc ;
+- aucune garantie statistique ou de generalisation urbaine ;
+- la calibration P90 peut etre instable avec seulement 12 lignes de validation ;
+- les resultats ne mesurent pas le trafic ou le GPS reels ;
+- les distances interurbaines ne sont pas comparables aux tournees locales.
+
+
+10. GELOCALISATION ET SUIVI
+
+Fonctionnalites realisees :
+- consentement volontaire du chauffeur ;
+- bouton Activer ma localisation ;
+- lecture de la position navigateur ;
+- validation des coordonnees ;
+- horodatage des mesures ;
+- precision affichee ;
+- limitation de la frequence de publication ;
+- arret explicite du partage ;
+- expiration rapide des positions ;
+- TTL MongoDB configurable ;
+- conservation GPS configurable ;
+- borne actuelle documentee entre 15 et 900 secondes ;
+- simulation distincte entre 30 et 3600 secondes ;
+- intervalle minimal de publication configurable ;
+- intervalle de polling configurable ;
+- mesure non visible apres expiration ;
+- aucune adresse de livraison utilisee comme fausse position ;
+- position absente jamais remplacee ;
+- simulation clairement distinguee du GPS ;
+- une seule derniere position conservee, sans historique de trajet ;
+- expiration appliquee meme avant le passage du TTL MongoDB ;
+- controle atomique de frequence dans MongoDB ;
+- precision superieure a 200 m exclue de l'ETA et de la replanification ;
+- precision jusqu'a 1000 m affichable avec sa valeur ;
+- suspension du suivi sur precision trop elevee.
+
+Vision par acteur :
+- responsable : carte de flotte, mission, position recente, progression ;
+- chauffeur : position, destination et geometrie de sa tournee ;
+- client : sa destination et la position partagee seulement ;
+- client : aucune geometrie des autres arrets ;
+- client : aucune autre commande exposee.
+
+Limites mobiles :
+- la navigation peut suspendre l'application en arriere-plan ;
+- aucun suivi permanent hors mission ;
+- aucun suivi permanent ecran verrouille ;
+- HTTPS local requis pour le navigateur telephone ;
+- pas d'acquisition GPS physique revendiquee dans les tests automatises ;
+- aucun SMS, email ou notification externe configure.
+
+
+11. REPLANIFICATION
+
+Fonctionnalites realisees :
+- proposition de replanification depuis une position recente ;
+- heure courante prise en compte ;
+- ETA tenant compte du voyage, de l'attente et du service ;
+- recommandation lors d'une derive significative ;
+- choix explicite d'une source GPS ou simulation ;
+- exigence d'une position recente de moins de 120 secondes ;
+- exigence d'une precision inferieure ou egale a 200 m ;
+- ancien et nouvel ordre affiches ;
+- ancien et nouvelle geometrie disponibles ;
+- approbation responsable ;
+- expiration rapide des propositions ;
+- duree de validite de 2 minutes ;
+- livraisons deja terminees conservees ;
+- colis restants conserves ;
+- aucun mouvement de stock lors d'une replanification ;
+- refus si une fenetre devient impossible ;
+- collisions concurrentes refusees.
+
+
+12. PANNE ET SECOURS
+
+Fonctionnalites realisees :
+- signalement de panne par le chauffeur ;
+- immobilisation du vehicule ;
+- conservation des livraisons deja terminees ;
+- proposition des commandes encore chargees, en transit ou en incident ;
+- exclusion des commandes deja livrees ;
+- choix explicite du lieu de panne GPS ou simulation ;
+- recherche d'un vehicule compatible ;
+- recherche d'un chauffeur compatible ;
+- controle du depot, de la zone et de la capacite ;
+- calcul du deplacement jusqu'au lieu de panne ;
+- ajout d'un temps de transfert physique ;
+- proposition de secours soumise au responsable ;
+- approbation transactionnelle ;
+- transfert chauffeur/vehicule transactionnel ;
+- transfert repetable sans seconde deduction du stock ;
+- verrouillage des ressources pendant l'operation ;
+- notifications internes ;
+- blocage si aucune ressource compatible n'existe ;
+- blocage si aucune position exploitable n'existe.
+
+
+13. INTERFACE RESPONSABLE
+
+Les composants frontend realises comprennent :
+- tableau de bord ;
+- gestion des depots ;
+- gestion des stocks ;
+- gestion des commandes ;
+- gestion des chauffeurs ;
+- gestion des vehicules ;
+- affectation des commandes ;
+- planification des tournees ;
+- publication des plans ;
+- cartographie ;
+- suivi des missions ;
+- replanification ;
+- gestion des pannes ;
+- proposition de secours ;
+- approbation du transfert ;
+- notifications.
+
+
+14. INTERFACE CLIENT
+
+Les composants frontend realises comprennent :
+- inscription ;
+- connexion ;
+- creation de commande ;
+- saisie geographique ;
+- choix du creneau ;
+- historique personnel ;
+- annulation ;
+- suivi de sa propre commande ;
+- destination sur la carte ;
+- position partagee du chauffeur ;
+- notifications internes ;
+- aucune information des autres clients.
+
+
+15. INTERFACE CHAUFFEUR
+
+Les composants frontend realises comprennent :
+- connexion ;
+- missions actuelles du chauffeur ;
+- lecture des missions chargees ;
+- chargement ;
+- depart ;
+- livraison ;
+- signalement d'incident ;
+- consultation de la geometrie de sa tournee ;
+- partage volontaire de localisation ;
+- simulation de position ;
+- stop du partage ;
+- retour vers le depot ;
+- livraison apres transfert de secours.
+
+
+16. ESPACE NOUVEAU CHAUFFEUR DE SECOURS
+
+- connexion avec le compte chauffeur cree ;
+- consultation de toutes les commandes restantes ;
+- partage optionnel de sa propre localisation ;
+- confirmation des livraisons ;
+- verification du statut final ;
+- acces limite aux missions transferees.
+
+
+17. CARTOGRAPHIE
+
+- Leaflet integre ;
+- popups React ;
+- aucun HTML utilisateur injecte ;
+- depot, arrets numerotes et retour visibles ;
+- trait routier OSRM ou trace simulation ;
+- provenance de trace affichee ;
+- derniere position sur la carte ;
+- donnees distinguees GPS/simulation ;
+- affichage responsive sur mobile ;
+- debordement horizontal corrige a un viewport 390 x 844 ;
+- distance et duree affichees.
+
+
+18. API REALISEES
+
+Categories d'API disponibles :
+- authentification ;
+- profil utilisateur ;
+- connexion/deconnexion ;
+- catalogue ;
+- tableau de bord ;
+- depots ;
+- stocks ;
+- commandes ;
+- affectation ;
+- chargement ;
+- depart ;
+- livraison ;
+- annulation ;
+- flotte ;
+- vehicules ;
+- chauffeurs ;
+- eligibilite ;
+- planification ;
+- publication ;
+- route active ;
+- route chauffeur ;
+- replanification ;
+- secours ;
+- panne ;
+- transfert ;
+- geolocalisation ;
+- simulation GPS ;
+- suivi d'une commande ;
+- suivi de flotte ;
+- notifications ;
+- prediction ;
+- evaluation IA ;
+- evaluation des tournees ;
+- health API ;
+- health MongoDB.
+
+
+19. TESTS AUTOMATIQUES REALISES
+
+Tests Python :
+- contrats API ;
+- authentification ;
+- notifications ;
+- fiabilite flotte ;
+- routage routier ;
+- suivi ;
+- workflow d'integration Mongo ;
+- simulation ;
+- positions invalides ;
+- positions expirees ;
+- isolation des positions ;
+- fenetres temporelles ;
+- capacite ;
+- transactions secours ;
+- tests unitaires sans Mongo ;
+- tests d'integration optionnels sur base unique.
+
+Tests Node :
+- consentement GPS ;
+- polling ;
+- incident ;
+- comportements navigateur.
+
+Tests d'interface :
+- ESLint ;
+- build Vite ;
+- diagnostics editeur ;
+- responsive a 390 x 844 ;
+- viewport mobile.
+
+Resultats documentes :
+- suite Python complete : 157 reussis ;
+- tests navigateur Node : 9 reussis ;
+- version mise a jour documentee : 151 passed, 6 skipped ;
+- ESLint : OK ;
+- build Vite : OK ;
+- compilation backend/tests : OK ;
+- diagnostics editeur : aucune erreur ;
+- pip-audit : aucune vulnerabilite connue ;
+- npm audit runtime : aucune vulnerabilite runtime ;
+- Gitleaks fichiers et historique : aucun secret.
+
+
+20. INTEGRATION ET CONCURRENCE VERIFIEES
+
+- bases d'integration routewise_test_* uniques ;
+- aucune base de demonstration reinitialisee ;
+- aucune drop de base ;
+- aucune modification directe des statuts ;
+- aucun volume Docker supprime ;
+- reservation du dernier stock : reussite puis 409 ;
+- publications concurrentes : toutes 200, aucune duplication ;
+- repetition d'une publication : 200 sans double route ;
+- positions simultanees : 200 puis 429 ;
+- replans concurrents : 200 puis 409 ;
+- approbations concurrentes : 200 puis 200 ;
+- transferts concurrents : 200 puis 200 ;
+- une seule mission transferee ;
+- une seule commande restee en transit ;
+- script scripts/verify_concurrency.py ;
+- serveur de recette scripts/serve_test_workspace.py.
+
+Bases de recette conservees citees dans le bilan :
+- routewise_test_20261118_231832_3c5da94c02274661a0dc3e6f53a3c8c0 ;
+- routewise_test_20261118_232357_6413c101d49d44a2b34e2ba7c8d84013 ;
+- routewise_test_20261118_233905_201f23cf781846f9b82534418ee37457.
+
+
+21. RECETTES REALISEES
+
+Recette API :
+- commande ;
+- reservation ;
+- affectation ;
+- plan ;
+- publication ;
+- chargement ;
+- depart ;
+- simulation ;
+- retard ;
+- replanification ;
+- panne ;
+- proposition de secours ;
+- approbation ;
+- transfert ;
+- livraison finale.
+
+Recette navigateur sur base test :
+- inscription client ;
+- creation de commandes ;
+- reservation du responsable ;
+- creation et association chauffeur ;
+- affectation ;
+- calcul du trajet ;
+- publication ;
+- chargement ;
+- depart ;
+- simulation ;
+- replanification ;
+- panne ;
+- secours ;
+- autre chauffeur ;
+- transfert ;
+- livraison finale ;
+- verification des notifications.
+
+Recette mobile :
+- certificat local prepare ;
+- HTTPS sur telephone documente ;
+- activation du geolocation dans un navigateur HTTPS ;
+- aucune acquisition physique revendiquee.
+
+
+22. SECURITE ET AUDITS
+
+Controles realisees :
+- npm audit complet ;
+- npm audit --omit=dev ;
+- pip-audit ;
+- Gitleaks sur les fichiers ;
+- Gitleaks sur l'historique ;
+- tests des en-tetes HTTP ;
+- tests des autorisations ;
+- tests d'isolation ;
+- tests d'ecriture autorisee ;
+- verification des secrets locaux ;
+- .env exclu du depot ;
+- sauvegardes Mongo exclues du depot ;
+- cle Mongo exclue du depot.
+
+Un audit npm complet a encore signale quatre alertes moderes dans des outils
+ESLint/minimatch de developpement. Le correctif automatique impose une rupture
+majeure et n'a pas ete applique.
+
+
+23. DOCUMENTATION REALISEE
+
+Documents existants :
+- README.md ;
+- docs/RECETTE.md ;
+- docs/AVANCEMENT.md ;
+- docs/Cahier_des_charges_RouteWise.docx ;
+- data/README.md ;
+- scripts de verification ;
+- commandes PowerShell ;
+- procedure HTTPS telephone ;
+- configuration OSRM ;
+- limites IA ;
+- limites securite ;
+- bilan des tests.
+
+
+24. LIVRABLES DU DEPOT
+
+- backend FastAPI complet ;
+- frontend React complet ;
+- Docker Compose MongoDB ;
+- jeu de donnees synthetique ;
+- scripts de seed ;
+- creation d'administrateur ;
+- scripts de recette ;
+- scripts de concurrence ;
+- tests unitaires ;
+- tests d'integration ;
+- tests frontend ;
+- build frontend genere ;
+- sauvegardes Mongo presentes localement ;
+- documentation README ;
+- documentation recette ;
+- documentation de bilan ;
+- cahier des charges.
+
+
+25. LIMITES RESTANTES ET NON REALISEES
+
+- aucune instance OSRM regionale configuree ;
+- aucune mesure GPS physique complete revendiquee ;
+- aucune telephonie SMS ou email ;
+- aucune notification push externe ;
+- aucune garantie P90 statistique ;
+- aucune couverture urbaine complete ;
+- aucune dependance publique OSRM implicite ;
+- aucune simulation de trafic en temps reel ;
+- aucun suivi permanent hors mission ;
+- aucun suivi ecran verrouille ;
+- aucune optimisation globale multi-depots ;
+- aucune integration distributee du rate limit ;
+- aucun deploiement public ;
+- aucune ouverture Mongo sur le reseau ;
+- aucune integration multilangue ;
+- aucune mesure de tous les fournisseurs de cartes ;
+- aucune garantie de resultat IA hors du jeu synthetique.
+
+
+26. ETAT FINAL DU PROJET
+
+RouteWise dispose d'un socle complet pour une demonstration locale PFA :
+- cycle client de bout en bout ;
+- gestion responsable ;
+- gestion chauffeur ;
+- gestion flotte ;
+- reservation stock ;
+- planification multi-vehicules ;
+- contraintes OR-Tools ;
+- routes OSRM ou simulation ;
+- IA synthetique ;
+- suivi geographique ;
+- replanification ;
+- panne ;
+- secours ;
+- transfert ;
+- livraison ;
+- notifications internes ;
+- tests ;
+- recette ;
+- audit ;
+- documentation.
+
+Les limites de simulation, d'OSRM, de GPS, d'IA et de deploiement sont
+documentees afin de ne pas confondre une preuve locale avec une validation
+en production ou sur le terrain.

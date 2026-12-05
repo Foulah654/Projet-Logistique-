@@ -23,6 +23,7 @@ function MissionTrackingPanel({ role, orders, config }) {
   const pending = useRef(Promise.resolve());
   const active = orders.filter((order) => order.status === "in_transit");
   const id = active.some((order) => order.id === selected) ? selected : active[0]?.id;
+  const selectedOrder = active.find((order) => order.id === id);
   const driver = role === "chauffeur";
   const sharingCurrent = sharing && selected === id;
 
@@ -89,9 +90,22 @@ function MissionTrackingPanel({ role, orders, config }) {
   }, [driver, sharingCurrent, id, simulation, config.publish_interval_seconds]);
 
   const fresh = position && position.orderId === id && new Date(position.expires_at).getTime() > now;
+  const mapPosition = fresh ? position : simulation ? { latitude: 33.573, longitude: -7.590 } : null;
+  const visibleEta = fresh ? eta : null;
+  const mapStops = visibleEta
+    ? role === "client" ? (visibleEta.stop ? [visibleEta.stop] : []) : [...(visibleEta.stops || [])]
+    : [];
+  if (selectedOrder && !mapStops.some((stop) => stop.order_id === id)) {
+    mapStops.push({
+      order_id: id,
+      city: selectedOrder.city,
+      latitude: selectedOrder.latitude,
+      longitude: selectedOrder.longitude,
+    });
+  }
   return <section className="panel"><h3>Localisation de la mission</h3>
     <p>Dernière position uniquement, visible au responsable et au client concerné pendant la livraison. Expiration : {config.ttl_seconds} s. Actualisation : {config.poll_interval_seconds} s.</p>
-    <label>Mission <select value={id || ""} disabled={sharingCurrent} onChange={(event) => { setSharing(false); setSelected(event.target.value); setPosition(null); }}>
+    <label>Mission <select value={id || ""} disabled={sharingCurrent} onChange={(event) => { setSharing(false); setSelected(event.target.value); setPosition(null); setEta(null); }}>
       {active.map((order) => <option key={order.id} value={order.id}>{order.city || order.id} · {order.id}</option>)}
     </select></label>
     {!id && <p>Aucune mission en livraison.</p>}
@@ -106,6 +120,8 @@ function MissionTrackingPanel({ role, orders, config }) {
     {simulation ? <p role="status">SIMULATION — point fictif : 33.573, −7.590. Ce point ne représente aucun chauffeur.</p>
       : id && fresh ? <p role="status">GPS : {position.latitude.toFixed(5)}, {position.longitude.toFixed(5)} · précision ±{Math.round(position.accuracy)} m · relevé {new Date(position.captured_at).toLocaleTimeString("fr-MA")}</p>
         : <p role="status">Position absente ou expirée.</p>}
+    {id && <TrackingMap position={mapPosition} stops={mapStops}
+      geometry={driver ? visibleEta?.geometry : null} simulation={simulation} client={role === "client"} />}
     {!simulation && fresh && eta && <EtaDetails eta={eta} client={role === "client"} />}
     {error && <p role="alert">{error}</p>}
   </section>;
@@ -140,9 +156,52 @@ function FitTracking({ points }) {
   const bounds = JSON.stringify(points);
   useEffect(() => {
     const coordinates = JSON.parse(bounds);
-    if (coordinates.length) map.fitBounds(coordinates, { padding: [30, 30], maxZoom: 14 });
+    if (coordinates.length === 1) map.setView(coordinates[0], 14);
+    else if (coordinates.length) map.fitBounds(coordinates, { padding: [30, 30], maxZoom: 14 });
   }, [map, bounds]);
   return null;
+}
+
+function TrackingMap({ position, stops, geometry, simulation, client }) {
+  const current = position && Number.isFinite(position.latitude) && Number.isFinite(position.longitude)
+    && Math.abs(position.latitude) <= 90 && Math.abs(position.longitude) <= 180
+    ? [position.latitude, position.longitude] : null;
+  const destinations = stops.map((stop) => ({
+    stop,
+    point: Number.isFinite(stop.latitude) && Number.isFinite(stop.longitude)
+      && Math.abs(stop.latitude) <= 90 && Math.abs(stop.longitude) <= 180
+      ? [stop.latitude, stop.longitude] : null,
+  })).filter((item) => item.point);
+  const line = !client && geometry?.type === "LineString" && Array.isArray(geometry.coordinates)
+    ? geometry.coordinates.map((coordinate) => {
+      if (!Array.isArray(coordinate)) return null;
+      const [longitude, latitude] = coordinate;
+      return Number.isFinite(latitude) && Number.isFinite(longitude)
+        && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180
+        ? [latitude, longitude] : null;
+    }).filter(Boolean)
+    : [];
+  const points = [current, ...destinations.map((item) => item.point), ...line].filter(Boolean);
+  if (!points.length) return null;
+  return <div className="map-panel">
+    <h4>Carte de la livraison</h4>
+    {client && <p className="muted">Seuls votre destination et, si disponible, le véhicule sont affichés.</p>}
+    {!client && line.length < 2 && <p className="muted">Le tracé routier de la tournée n’est pas encore disponible.</p>}
+    <MapContainer center={points[0]} zoom={11} scrollWheelZoom={false}>
+      <TileLayer attribution="&copy; OpenStreetMap contributors" url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+      <FitTracking points={points} />
+      {line.length >= 2 && <Polyline positions={line}
+        pathOptions={{ color: "#2563eb", dashArray: simulation ? "8 6" : undefined }} />}
+      {current && <CircleMarker center={current} radius={9}
+        pathOptions={{ color: simulation ? "#b45309" : "#2563eb" }}>
+        <Popup>{simulation ? "Position simulée" : "Dernière position du véhicule"}</Popup>
+      </CircleMarker>}
+      {destinations.map(({ stop, point }, index) => <CircleMarker key={stop.order_id || index}
+        center={point} radius={6} pathOptions={{ color: "#15803d" }}>
+        <Popup>{client ? "Votre livraison" : `Arrêt ${stop.sequence || index + 1} · ${stop.city || "Livraison"}`}</Popup>
+      </CircleMarker>)}
+    </MapContainer>
+  </div>;
 }
 
 function FleetTrackingPanel({ orders, config }) {
